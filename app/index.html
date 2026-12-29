@@ -1022,34 +1022,66 @@ function importExcel(file, statusEl){
     if (!rows.length) throw new Error('مفيش صفوف في الشيت «' + parsed.sheet + '»');
     say('بيطابق مع اللي موجود…');
     return Promise.all([LDB.all('patients')]).then(function(res){
-      var have = {};
-      res[0].forEach(function(p){ if (p.patient_id) have[String(p.patient_id)] = 1; if (p.short_no) have['s:' + String(p.short_no)] = 1; });
-      var fresh = [], dup = 0, bad = 0, seen = {};
+      var byId = {}, haveShort = {};
+      res[0].forEach(function(p){
+        if (p.patient_id) byId[String(p.patient_id)] = p;
+        if (p.short_no) haveShort['s:' + String(p.short_no)] = 1;
+      });
+      var fresh = [], updates = [], dup = 0, bad = 0, seen = {}, same = 0;
+      var FIELDS = ['name', 'age', 'nationality_id', 'tumor', 'type', 'disease_id', 'status_id'];
       rows.forEach(function(r){
         if (!r.name || !r.patient_id) { bad++; return; }
-        if (have[r.patient_id] || have['s:' + r.short_no] || seen[r.patient_id]) { dup++; return; }
+        if (seen[r.patient_id]) { dup++; return; }
         seen[r.patient_id] = 1;
-        fresh.push(r);
+        var cur = byId[r.patient_id];
+        if (!cur) {
+          if (haveShort['s:' + r.short_no]) { dup++; return; }
+          fresh.push(r);
+          return;
+        }
+        var changes = {};
+        FIELDS.forEach(function(f){
+          var to = String(r[f] == null ? '' : r[f]).trim();
+          var from = String(cur[f] == null ? '' : cur[f]).trim();
+          if (to === '') return;                        // blank cell never wipes an existing value
+          if (String(Number(from)) === String(Number(to)) && from !== '' && to !== '' && !isNaN(Number(from)) && !isNaN(Number(to))) return;
+          if (from !== to) changes[f] = { from: from, to: to };
+        });
+        if (Object.keys(changes).length) updates.push({ patient_id: r.patient_id, name: cur.name || r.name, changes: changes, row: r });
+        else same++;
       });
-      return { sheet: parsed.sheet, total: rows.length, fresh: fresh, dup: dup, bad: bad };
+      return { sheet: parsed.sheet, total: rows.length, fresh: fresh, updates: updates, dup: dup, bad: bad, same: same };
     });
   });
 }
-function runImport(fresh, statusEl){
+function runImport(fresh, updates, statusEl){
   var say = function(t){ if (statusEl) statusEl.textContent = t; };
-  var chunks = [], size = 100;
-  for (var i = 0; i < fresh.length; i += size) chunks.push(fresh.slice(i, i + size));
-  var added = 0, skipped = 0, idx = 0;
-  return chunks.reduce(function(p, chunk){
+  var size = 100, idx = 0;
+  var addChunks = [], updChunks = [];
+  for (var i = 0; i < fresh.length; i += size) addChunks.push(fresh.slice(i, i + size));
+  for (var j = 0; j < updates.length; j += size) updChunks.push(updates.slice(j, j + size));
+  var added = 0, skipped = 0, updated = 0;
+  return addChunks.reduce(function(p, chunk){
     return p.then(function(){
       idx++;
-      say('بيرفع ' + Math.min(idx * size, fresh.length) + ' من ' + fresh.length + '…');
+      say('بيضيف ' + Math.min(idx * size, fresh.length) + ' من ' + fresh.length + '…');
       return call('importPatients', { rows: chunk }).then(function(d){
         added += d.added || 0; skipped += d.skipped || 0;
-      }).catch(function(e){ throw e; });
+      });
     });
   }, Promise.resolve()).then(function(){
-    return { added: added, skipped: skipped };
+    idx = 0;
+    return updChunks.reduce(function(p, chunk){
+      return p.then(function(){
+        idx++;
+        say('بيعدّل ' + Math.min(idx * size, updates.length) + ' من ' + updates.length + '…');
+        return call('importPatients', { updates: chunk }).then(function(d){
+          updated += d.updated || 0;
+        });
+      });
+    }, Promise.resolve());
+  }).then(function(){
+    return { added: added, skipped: skipped, updated: updated };
   });
 }
 
@@ -1080,6 +1112,7 @@ function renderSettings(){
       '<button class="ghost" id="xlin" style="margin-top:10px">استيراد إكسل (.xlsx)</button>' +
       '<input type="file" id="xlfile" accept=".xlsx" style="display:none">' +
       '<p class="muted" id="xlstatus" style="margin:10px 0 0"></p>' +
+      '<div id="xlpreview"></div>' +
     '</div>' +
     '<div class="card center"><button class="ghost" id="out">خروج</button></div>';
   $('back').onclick = renderHome;
@@ -1092,14 +1125,27 @@ function renderSettings(){
     var st = $('xlstatus');
     st.textContent = 'بيقرا الملف…';
     importExcel(f, st).then(function(r){
+      var LBL = { name: 'الاسم', age: 'السن', nationality_id: 'الجنسية', tumor: 'الورم', type: 'النوع', disease_id: 'المرض', status_id: 'الحالة' };
       var msg = 'الشيت «' + r.sheet + '»: ' + r.total + ' صف · جديد ' + r.fresh.length +
-                ' · مكرر ' + r.dup + (r.bad ? ' · ناقص ' + r.bad : '');
+                ' · تعديل ' + r.updates.length + ' · مكرر ' + r.dup + (r.bad ? ' · ناقص ' + r.bad : '') +
+                (r.same ? ' · مطابق ' + r.same : '');
+      var detail = '';
+      r.updates.slice(0, 12).forEach(function(u){
+        var parts = Object.keys(u.changes).map(function(k){ return LBL[k] + ': ' + u.changes[k].from + ' ← ' + u.changes[k].to; });
+        detail += '\n• ' + u.name + ' — ' + parts.join(' · ');
+      });
+      if (r.updates.length > 12) detail += '\n… و' + (r.updates.length - 12) + ' كمان';
+      var box = $('xlpreview');
+      if (box) {
+        box.innerHTML = r.updates.length ? '<div class="card" style="text-align:right"><b>هيتغير:</b><div class="muted" style="white-space:pre-wrap;font-size:13px">' + esc(detail.trim()) + '</div></div>' : '';
+      }
       st.textContent = msg;
-      if (!r.fresh.length) { toast('مفيش صفوف جديدة تضيفها'); return; }
-      if (!confirm(msg + '\n\nأضيف الجديد منهم للملف؟')) { st.textContent = msg + ' (اتلغى)'; return; }
-      runImport(r.fresh, st).then(function(out){
-        st.textContent = 'تم: اتضاف ' + out.added + (out.skipped ? ' · اتخطى ' + out.skipped : '');
-        toast('تم استيراد ' + out.added + ' مريض');
+      if (!r.fresh.length && !r.updates.length) { toast('مفيش حاجة جديدة ولا تعديلات'); return; }
+      if (!confirm(msg + (detail ? '\n' + detail : '') + '\n\nأنفذ ده في الملف؟')) { st.textContent = msg + ' (اتلغى)'; return; }
+      runImport(r.fresh, r.updates, st).then(function(out){
+        st.textContent = 'تم: اتضاف ' + out.added + ' · اتعدل ' + out.updated + (out.skipped ? ' · اتخطى ' + out.skipped : '');
+        toast('تم: +' + out.added + ' جديد · ' + out.updated + ' تعديل');
+        if (box) box.innerHTML = '';
         syncAll(function(i, n, tab){ st.textContent = 'بيحدث النسخة المحلية: ' + tab; }).then(function(){ dbInfo(); });
       }).catch(function(e){ st.textContent = 'الرفع وقف: ' + ((e && e.message) || 'خطأ'); });
     }).catch(function(e){ st.textContent = 'مشكلة في الملف: ' + ((e && e.message) || 'خطأ'); });
