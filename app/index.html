@@ -853,6 +853,206 @@ function exportExcel(btn){
   });
 }
 
+
+/* ---- Excel import: read an .xlsx on the device and merge it in ---- */
+function inflateRaw(bytes){
+  if (typeof DecompressionStream === 'undefined') return Promise.reject(new Error('no-inflate'));
+  var ds = new DecompressionStream('deflate-raw');
+  var stream = new Blob([bytes]).stream().pipeThrough(ds);
+  return new Response(stream).arrayBuffer().then(function(b){ return new Uint8Array(b); });
+}
+function readZip(buf){
+  var dv = new DataView(buf), u8 = new Uint8Array(buf), files = {}, i = buf.byteLength - 22;
+  while (i >= 0 && dv.getUint32(i, true) !== 0x06054b50) i--;
+  if (i < 0) throw new Error('bad zip');
+  var count = dv.getUint16(i + 10, true), off = dv.getUint32(i + 16, true);
+  for (var n = 0; n < count; n++) {
+    if (dv.getUint32(off, true) !== 0x02014b50) break;
+    var method = dv.getUint16(off + 10, true);
+    var csize = dv.getUint32(off + 20, true);
+    var nameLen = dv.getUint16(off + 28, true), extraLen = dv.getUint16(off + 30, true), cmtLen = dv.getUint16(off + 32, true);
+    var lho = dv.getUint32(off + 42, true);
+    var name = new TextDecoder().decode(u8.subarray(off + 46, off + 46 + nameLen));
+    var lnameLen = dv.getUint16(lho + 26, true), lextraLen = dv.getUint16(lho + 28, true);
+    var dataStart = lho + 30 + lnameLen + lextraLen;
+    files[name] = { method: method, bytes: u8.subarray(dataStart, dataStart + csize) };
+    off += 46 + nameLen + extraLen + cmtLen;
+  }
+  return files;
+}
+function zipEntry(files, name){
+  var f = files[name];
+  if (!f) return Promise.resolve(null);
+  if (f.method === 0) return Promise.resolve(f.bytes);
+  return inflateRaw(f.bytes);
+}
+function sheetTargets(files){
+  return zipEntry(files, 'xl/workbook.xml').then(function(b){
+    var xml = new TextDecoder().decode(b);
+    var doc = new DOMParser().parseFromString(xml, 'application/xml');
+    var out = [];
+    Array.prototype.forEach.call(doc.getElementsByTagName('sheet'), function(sh, i){
+      out.push({ name: sh.getAttribute('name'), rid: sh.getAttribute('r:id') || sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'), index: i + 1 });
+    });
+    return zipEntry(files, 'xl/_rels/workbook.xml.rels').then(function(rb){
+      var rels = {};
+      if (rb) {
+        var rdoc = new DOMParser().parseFromString(new TextDecoder().decode(rb), 'application/xml');
+        Array.prototype.forEach.call(rdoc.getElementsByTagName('Relationship'), function(r){
+          rels[r.getAttribute('Id')] = r.getAttribute('Target');
+        });
+      }
+      out.forEach(function(s){
+        var t = rels[s.rid] || ('worksheets/sheet' + s.index + '.xml');
+        s.path = t.charAt(0) === '/' ? t.slice(1) : ('xl/' + t);
+      });
+      return out;
+    });
+  });
+}
+function colIndex(ref){
+  var m = /^([A-Z]+)/.exec(ref || '');
+  if (!m) return 0;
+  var n = 0;
+  for (var i = 0; i < m[1].length; i++) n = n * 26 + (m[1].charCodeAt(i) - 64);
+  return n - 1;
+}
+function parseSheet(xml){
+  var doc = new DOMParser().parseFromString(xml, 'application/xml');
+  var shared = [];
+  var rows = [];
+  var sheetRows = doc.getElementsByTagName('row');
+  for (var r = 0; r < sheetRows.length; r++) {
+    var cells = sheetRows[r].getElementsByTagName('c');
+    var row = [];
+    for (var c = 0; c < cells.length; c++) {
+      var cell = cells[c];
+      var idx = colIndex(cell.getAttribute('r'));
+      var t = cell.getAttribute('t');
+      var vEl = cell.getElementsByTagName('v')[0];
+      var isEl = cell.getElementsByTagName('t')[0];
+      var val = '';
+      if (t === 'inlineStr' && isEl) val = isEl.textContent;
+      else if (t === 's' && vEl) val = shared[Number(vEl.textContent)] || '';
+      else if (vEl) val = vEl.textContent;
+      while (row.length < idx) row.push('');
+      row[idx] = val;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+function readXlsx(file){
+  return file.arrayBuffer().then(function(buf){
+    var files = readZip(buf);
+    var sharedP = zipEntry(files, 'xl/sharedStrings.xml').then(function(sb){
+      var list = [];
+      if (!sb) return list;
+      var sdoc = new DOMParser().parseFromString(new TextDecoder().decode(sb), 'application/xml');
+      Array.prototype.forEach.call(sdoc.getElementsByTagName('si'), function(si){
+        var ts = si.getElementsByTagName('t'); var txt = '';
+        for (var k = 0; k < ts.length; k++) txt += ts[k].textContent;
+        list.push(txt);
+      });
+      return list;
+    });
+    return Promise.all([sharedP, sheetTargets(files)]).then(function(res){
+      var shared = res[0], targets = res[1];
+      var want = targets.filter(function(t){ return /new code|المرضى|patients/i.test(t.name); })[0] || targets[0];
+      return zipEntry(files, want.path).then(function(xb){
+        var xml = new TextDecoder().decode(xb);
+        // inline the shared strings so parseSheet can resolve them
+        var doc = new DOMParser().parseFromString(xml, 'application/xml');
+        Array.prototype.forEach.call(doc.getElementsByTagName('c'), function(cell){
+          if (cell.getAttribute('t') === 's') {
+            var v = cell.getElementsByTagName('v')[0];
+            if (v) {
+              var txt = shared[Number(v.textContent)] || '';
+              var is = doc.createElement('is');
+              var t = doc.createElement('t');
+              t.textContent = txt; is.appendChild(t);
+              cell.setAttribute('t', 'inlineStr');
+              while (cell.firstChild) cell.removeChild(cell.firstChild);
+              cell.appendChild(is);
+            }
+          }
+        });
+        return { sheet: want.name, rows: parseSheet(new XMLSerializer().serializeToString(doc)) };
+      });
+    });
+  });
+}
+var IMPORT_COLS = [
+  { key: 'name', idx: 0, names: ['name', 'الاسم', 'اسم المريض'] },
+  { key: 'age', idx: 1, names: ['age', 'السن', 'العمر'] },
+  { key: 'short_no', idx: 2, names: ['short', 'short_no', 'الرقم المختصر'] },
+  { key: 'patient_id', idx: 3, names: ['patient id', 'file number', 'رقم الملف'] },
+  { key: 'nationality_id', idx: 4, names: ['nationaliy', 'nationality', 'الجنسية'] },
+  { key: 'tumor', idx: 5, names: ['tumor', 'الورم'] },
+  { key: 'type', idx: 6, names: ['type', 'النوع'] },
+  { key: 'disease_id', idx: 7, names: ['disease', 'المرض'] },
+  { key: 'status_id', idx: 11, names: ['status', 'الحالة'] }
+];
+function mapImportRows(rows){
+  var header = (rows[0] || []).map(function(h){ return String(h || '').trim().toLowerCase(); });
+  var map = {};
+  IMPORT_COLS.forEach(function(c){
+    var found = -1;
+    for (var i = 0; i < header.length; i++) {
+      if (c.names.some(function(n){ return header[i] === n.toLowerCase() || header[i].indexOf(n.toLowerCase()) === 0; })) { found = i; break; }
+    }
+    map[c.key] = found >= 0 ? found : c.idx;
+  });
+  var out = [];
+  for (var r = 1; r < rows.length; r++) {
+    var row = rows[r] || [];
+    var rec = {};
+    Object.keys(map).forEach(function(k){ rec[k] = String(row[map[k]] == null ? '' : row[map[k]]).trim(); });
+    if (!rec.name && !rec.patient_id) continue;
+    out.push(rec);
+  }
+  return { rows: out, header: header, map: map };
+}
+function importExcel(file, statusEl){
+  var say = function(t){ if (statusEl) statusEl.textContent = t; };
+  say('بيقرا الملف…');
+  return readXlsx(file).then(function(parsed){
+    var mapped = mapImportRows(parsed.rows);
+    var rows = mapped.rows;
+    if (!rows.length) throw new Error('مفيش صفوف في الشيت «' + parsed.sheet + '»');
+    say('بيطابق مع اللي موجود…');
+    return Promise.all([LDB.all('patients')]).then(function(res){
+      var have = {};
+      res[0].forEach(function(p){ if (p.patient_id) have[String(p.patient_id)] = 1; if (p.short_no) have['s:' + String(p.short_no)] = 1; });
+      var fresh = [], dup = 0, bad = 0, seen = {};
+      rows.forEach(function(r){
+        if (!r.name || !r.patient_id) { bad++; return; }
+        if (have[r.patient_id] || have['s:' + r.short_no] || seen[r.patient_id]) { dup++; return; }
+        seen[r.patient_id] = 1;
+        fresh.push(r);
+      });
+      return { sheet: parsed.sheet, total: rows.length, fresh: fresh, dup: dup, bad: bad };
+    });
+  });
+}
+function runImport(fresh, statusEl){
+  var say = function(t){ if (statusEl) statusEl.textContent = t; };
+  var chunks = [], size = 100;
+  for (var i = 0; i < fresh.length; i += size) chunks.push(fresh.slice(i, i + size));
+  var added = 0, skipped = 0, idx = 0;
+  return chunks.reduce(function(p, chunk){
+    return p.then(function(){
+      idx++;
+      say('بيرفع ' + Math.min(idx * size, fresh.length) + ' من ' + fresh.length + '…');
+      return call('importPatients', { rows: chunk }).then(function(d){
+        added += d.added || 0; skipped += d.skipped || 0;
+      }).catch(function(e){ throw e; });
+    });
+  }, Promise.resolve()).then(function(){
+    return { added: added, skipped: skipped };
+  });
+}
+
 function dbInfo(){
   var e = $('dbinfo'); if (!e) return;
   var at = dbAge();
@@ -877,11 +1077,34 @@ function renderSettings(){
       '<p class="muted" id="dbinfo">بتحميل…</p>' +
       '<button class="ghost" id="dbsync">تحديث قاعدة البيانات</button>' +
       '<button class="ghost" id="xl2" style="margin-top:10px">تصدير إكسل (.xlsx)</button>' +
+      '<button class="ghost" id="xlin" style="margin-top:10px">استيراد إكسل (.xlsx)</button>' +
+      '<input type="file" id="xlfile" accept=".xlsx" style="display:none">' +
+      '<p class="muted" id="xlstatus" style="margin:10px 0 0"></p>' +
     '</div>' +
     '<div class="card center"><button class="ghost" id="out">خروج</button></div>';
   $('back').onclick = renderHome;
   dbInfo();
   $('xl2').onclick = function(){ exportExcel($('xl2')); };
+  $('xlin').onclick = function(){ $('xlfile').click(); };
+  $('xlfile').onchange = function(){
+    var f = this.files && this.files[0];
+    if (!f) return;
+    var st = $('xlstatus');
+    st.textContent = 'بيقرا الملف…';
+    importExcel(f, st).then(function(r){
+      var msg = 'الشيت «' + r.sheet + '»: ' + r.total + ' صف · جديد ' + r.fresh.length +
+                ' · مكرر ' + r.dup + (r.bad ? ' · ناقص ' + r.bad : '');
+      st.textContent = msg;
+      if (!r.fresh.length) { toast('مفيش صفوف جديدة تضيفها'); return; }
+      if (!confirm(msg + '\n\nأضيف الجديد منهم للملف؟')) { st.textContent = msg + ' (اتلغى)'; return; }
+      runImport(r.fresh, st).then(function(out){
+        st.textContent = 'تم: اتضاف ' + out.added + (out.skipped ? ' · اتخطى ' + out.skipped : '');
+        toast('تم استيراد ' + out.added + ' مريض');
+        syncAll(function(i, n, tab){ st.textContent = 'بيحدث النسخة المحلية: ' + tab; }).then(function(){ dbInfo(); });
+      }).catch(function(e){ st.textContent = 'الرفع وقف: ' + ((e && e.message) || 'خطأ'); });
+    }).catch(function(e){ st.textContent = 'مشكلة في الملف: ' + ((e && e.message) || 'خطأ'); });
+    this.value = '';
+  };
   $('dbsync').onclick = function(){
     if (!online()) { toast('محتاج نت عشان تحدّث قاعدة البيانات', true); return; }
     $('dbsync').disabled = true;
