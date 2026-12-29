@@ -328,31 +328,53 @@ function dbStale(hours){
   var at = dbAge();
   return !at || (Date.now() - at.getTime()) > hours * 3600 * 1000;
 }
-function localSearch(q){
+/* Same ranking as the server: every word of the query, in any order, finds the patient.
+   «ناهد نفيس» must find «ناهد محمد نفيس امام» - a plain substring test misses it. */
+function scoreMatch(name, file, short, q){
   var qq = normAr(q);
+  if (!qq) return 0;
+  var n = normAr(name), f = normAr(file), s = normAr(short);
+  if (f === qq || s === qq) return 100;
+  if (f.indexOf(qq) === 0 || s.indexOf(qq) === 0) return 95;
+  if (n === qq) return 90;
+  if (n.indexOf(qq) === 0) return 85;
+  var parts = qq.split(' ').filter(Boolean), hit = 0, pos = -1, ordered = true;
+  for (var i = 0; i < parts.length; i++) {
+    if (n.indexOf(parts[i]) !== -1) hit++;
+    var at = n.indexOf(parts[i], pos + 1);
+    if (at === -1) ordered = false; else pos = at;
+  }
+  if (parts.length && hit === parts.length) return ordered ? 78 - (n.length > 40 ? 2 : 0) : 70;
+  if (hit > 0) return 40 + hit;
+  if (n.indexOf(qq) !== -1) return 30;
+  return 0;
+}
+
+function localSearch(q){
   return LDB.all('patients').then(function(ps){
-    var out = [];
-    for (var i = 0; i < ps.length && out.length < 25; i++) {
-      var p = ps[i], name = normAr(p.name), file = normAr(p.patient_id), short = normAr(p.short_no);
-      if (!name && !file) continue;
-      if (file === qq || short === qq || file.indexOf(qq) === 0 || short.indexOf(qq) === 0 ||
-          name.indexOf(qq) === 0 || name.indexOf(qq) !== -1) {
-        p.offline = true; out.push(p);
-      }
+    var scored = [];
+    for (var i = 0; i < ps.length; i++) {
+      var p = ps[i];
+      if (!p.name && !p.patient_id) continue;
+      var sc = scoreMatch(p.name, p.patient_id, p.short_no, q);
+      if (sc > 0) scored.push({ p: p, s: sc, i: i });
     }
-    return out;
+    scored.sort(function(a, b){ return b.s - a.s || a.i - b.i; });
+    return scored.slice(0, 100).map(function(x){ x.p.offline = true; return x.p; });
   });
 }
 
 function offlineSearch(q){
-  var qq = normAr(q), out = [];
-  cachedIndex().forEach(function(r){
-    var name = normAr(r[0]), file = normAr(r[2]), short = normAr(r[1]);
-    var hit = file === qq || short === qq || file.indexOf(qq) === 0 || short.indexOf(qq) === 0 ||
-              name.indexOf(qq) === 0 || name.indexOf(qq) !== -1;
-    if (hit) out.push({ name: r[0], short_no: r[1], patient_id: r[2], age: r[3], tumor: r[4], type: r[5], offline: true });
+  var scored = [];
+  cachedIndex().forEach(function(r, i){
+    var sc = scoreMatch(r[0], r[2], r[1], q);
+    if (sc > 0) scored.push({ r: r, s: sc, i: i });
   });
-  return out.slice(0, 25);
+  scored.sort(function(a, b){ return b.s - a.s || a.i - b.i; });
+  return scored.slice(0, 100).map(function(x){
+    var r = x.r;
+    return { name: r[0], short_no: r[1], patient_id: r[2], age: r[3], tumor: r[4], type: r[5], offline: true };
+  });
 }
 
 function handle(err){
@@ -488,7 +510,9 @@ function doSearch(v){
   box.innerHTML = '<div class="center pad"><span class="spin"></span></div>';
   var done = function(d, offlineMode){
     if (!d.results.length) { box.innerHTML = '<div class="card center muted">مفيش نتايج لـ «' + esc(v) + '»' + (offlineMode ? ' في الكاش الأوفلاين' : '') + '</div>'; return; }
-    var h = '<div class="card"><ul class="list">';
+    var note = d.results.length + ' نتيجة' +
+      (d.total && d.total > d.results.length ? ' من ' + d.total + ' - زوّد حرفين لو مش لاقيه' : '');
+    var h = '<div class="muted" style="margin:0 2px 8px">' + esc(note) + '</div><div class="card"><ul class="list">';
     d.results.forEach(function(p){
       h += '<li data-id="' + esc(p.patient_id) + '">' +
         '<div class="nm">' + esc(p.name) + chipFor(p) + '</div>' +
