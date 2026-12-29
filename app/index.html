@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f5c8c">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="icon" href="./icon-192.png" sizes="192x192">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="سجل المرضى">
+<style>
+  :root{
+    --bg:#f4f6f9; --card:#fff; --ink:#12203a; --muted:#6b7a90; --line:#dde3ec;
+    --brand:#0f5c8c; --brand-dark:#0a4468; --ok:#12805c; --warn:#b4451f; --chip:#eef3f9;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,"Noto Naskh Arabic",Arial,sans-serif;
+    font-size:17px;line-height:1.5}
+  body{padding-bottom:90px}
+  .wrap{max-width:640px;margin:0 auto;padding:14px}
+  h1{font-size:21px;margin:6px 0 2px}
+  h2{font-size:17px;margin:22px 0 8px;color:var(--muted);font-weight:600}
+  .sub{color:var(--muted);font-size:14px;margin:0 0 14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+  .row{display:flex;gap:10px;align-items:center}
+  label{display:block;font-size:14px;color:var(--muted);margin:0 0 6px}
+  input,select,textarea{width:100%;font-size:17px;font-family:inherit;padding:13px 12px;
+    border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink)}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--brand);border-color:var(--brand)}
+  input[readonly]{background:#f1f4f8;color:var(--muted)}
+  select{direction:ltr;text-align:right}
+  .field{margin-bottom:14px}
+  .err{color:var(--warn);font-size:13px;margin-top:4px;min-height:0}
+  button{font-family:inherit;font-size:17px;border:0;border-radius:14px;padding:15px 16px;
+    background:var(--brand);color:#fff;font-weight:600;width:100%;cursor:pointer}
+  button:active{background:var(--brand-dark)}
+  button.ghost{background:#fff;color:var(--brand);border:1.5px solid var(--brand)}
+  button.link{background:none;color:var(--brand);font-weight:500;padding:8px;width:auto}
+  button[disabled]{opacity:.55}
+  .bar{position:fixed;inset-inline:0;bottom:0;background:#fff;border-top:1px solid var(--line);
+    padding:10px 14px calc(10px + env(safe-area-inset-bottom));z-index:20}
+  .bar .wrap{padding:0}
+  .tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+  .tabs button{padding:20px 12px;font-size:16px;line-height:1.35}
+  .tabs button svg{display:block;margin:0 auto 6px;opacity:.95}
+  .tabs button{display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .list{margin:0;padding:0;list-style:none}
+  .list li{border-bottom:1px solid var(--line);padding:12px 4px;cursor:pointer}
+  .list li:last-child{border-bottom:0}
+  .list .nm{font-weight:600}
+  .list .meta{color:var(--muted);font-size:13px;margin-top:2px;direction:ltr;text-align:right;unicode-bidi:plaintext}
+  .chip{display:inline-block;background:var(--chip);border-radius:999px;padding:2px 9px;font-size:12px;
+    color:var(--brand);margin-inline-start:6px;direction:ltr}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:15px}
+  .kv dt{color:var(--muted)}
+  .kv dd{margin:0;font-weight:600;unicode-bidi:plaintext}
+
+  /* ---- desktop / laptop ---- */
+  @media (min-width: 980px){
+    body{padding-bottom:24px}
+    .wrap{max-width:920px;padding:22px}
+    .card{padding:18px}
+    .tabs{grid-template-columns:repeat(4,1fr)}
+    .bar{position:sticky;bottom:0;background:transparent;border-top:0;padding:0}
+    .bar .wrap{max-width:920px;padding:0 0 18px}
+    .bar button{max-width:340px;margin-inline-end:auto;display:block}
+    .card.formcard{display:grid;grid-template-columns:1fr 1fr;column-gap:18px;align-items:start}
+    .card.formcard>.field:first-child{grid-column:1 / -1}
+    .card.formcard>p{grid-column:1 / -1}
+    .list li{padding:14px 6px}
+    .hdr{max-width:920px;margin:0 auto}
+  }
+  .toast{position:fixed;inset-inline:14px;bottom:96px;background:#0c2b3f;color:#fff;padding:14px 16px;
+    border-radius:14px;font-size:15px;opacity:0;transform:translateY(8px);transition:.18s;z-index:40;
+    pointer-events:none;text-align:center}
+  .toast.show{opacity:1;transform:none}
+  .toast.bad{background:#7c2d12}
+  .hdr{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}
+  .hdr .ttl{font-size:19px;font-weight:700}
+  .muted{color:var(--muted);font-size:13px}
+  .center{text-align:center}
+  .pad{padding:8px 0}
+  .hidden{display:none!important}
+  .spin{display:inline-block;width:16px;height:16px;border:2px solid #cfd9e6;border-top-color:var(--brand);
+    border-radius:50%;animation:sp .7s linear infinite;vertical-align:-3px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .rec{display:flex;justify-content:space-between;gap:8px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:15px}
+  .rec:last-child{border-bottom:0}
+  .rec .id{direction:ltr;unicode-bidi:plaintext;font-weight:600}
+  .warnbox{background:#fff5ee;border:1px solid #f3c9b4;color:#8a3a12;border-radius:12px;padding:12px;font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div class="center pad"><span class="spin"></span></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>window.__APP_URL__='https://script.google.com/macros/s/AKfycbxtwVjn1VartZCZpeX-83Krx2742xx6yWFDbT3YIBneekVmu0GE6hlH1rHfjZo-IyCh/exec';</script>
+<script>
+/* ------------------------------------------------------------------ icons */
+var ICON = {
+  surgery: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l7-7"/><path d="M13 11l6-6 3 3-6 6z"/><path d="M11 13l3 3"/></svg>',
+  pathology: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21h16"/><path d="M8 21v-5a6 6 0 016-6h1"/><path d="M12 10V4h4"/><path d="M9 7h6"/></svg>',
+  chemo: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l5-5"/><path d="M9 15l6-6"/><path d="M7 17l6-6"/><path d="M13 3l8 8"/><path d="M11 5l3-3"/></svg>',
+  mdt: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0112 0"/><circle cx="17.5" cy="9" r="2.4"/><path d="M15 19.5a5.2 5.2 0 016-4"/></svg>'
+};
+
+/* ------------------------------------------------------------------ utils */
+var TOKEN_KEY = 'pr_token';
+var STATE = { token: localStorage.getItem(TOKEN_KEY) || '', codes: {}, nationalities: [], counts: {}, next: {}, screen: 'home', patient: null, back: null };
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+function el(html){ var d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild; }
+function ltr(x){ return '<span dir="ltr" style="unicode-bidi:isolate">' + esc(x) + '</span>'; }
+function toast(msg, bad){
+  var t = $('toast'); t.innerHTML = msg; t.className = 'toast show' + (bad ? ' bad' : '');
+  clearTimeout(t._h); t._h = setTimeout(function(){ t.className = 'toast'; }, 3200);
+}
+var APP_URL = window.__APP_URL__ || (location.origin + location.pathname);
+function call(action, payload){
+  return fetch(APP_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: action, payload: payload || {}, token: STATE.token })
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(res){
+    if (!res) return Promise.reject({ code: 'EMPTY', message: 'مفيش رد من السيرفر' });
+    if (!res.ok) return Promise.reject(res);
+    return res.data;
+  }, function(){ return Promise.reject({ code: 'NET', message: 'مشكلة في الاتصال، جرب تاني' }); });
+}
+function normAr(s){
+  return String(s == null ? '' : s).replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/[٠-٩]/g, function(d){ return String(d.charCodeAt(0) - 0x0660); })
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function online(){ return navigator.onLine !== false; }
+
+/* ---- offline queue ---- */
+function readQueue(){ try { return JSON.parse(localStorage.getItem('pr_queue') || '[]'); } catch (e) { return []; } }
+function writeQueue(q){ try { localStorage.setItem('pr_queue', JSON.stringify(q)); } catch (e) {} }
+function enqueue(action, payload){
+  var q = readQueue();
+  q.push({ id: 'q' + Date.now() + Math.random().toString(36).slice(2, 6), ts: new Date().toISOString(),
+           action: action, payload: payload, status: 'pending' });
+  writeQueue(q); updateQueueBadge();
+}
+function dropFromQueue(id){ writeQueue(readQueue().filter(function(it){ return it.id !== id; })); updateQueueBadge(); }
+function pendingCount(){ return readQueue().length; }
+function updateQueueBadge(){
+  var n = pendingCount();
+  var b = $('qbadge');
+  if (b) { b.textContent = n ? (n + ' في الانتظار ⏳') : ''; b.className = n ? 'chip warn' : 'hidden'; }
+}
+var SYNCING = false;
+function syncQueue(){
+  if (SYNCING) return Promise.resolve(0);
+  var q = readQueue();
+  if (!q.length || !online()) { updateQueueBadge(); return Promise.resolve(0); }
+  SYNCING = true;
+  var done = 0, stop = false;
+  return q.reduce(function(p, it){
+    return p.then(function(){
+      if (stop) return;
+      return call(it.action, it.payload).then(function(){ dropFromQueue(it.id); done++; },
+        function(err){
+          if (err && err.code === 'NET') { stop = true; return; }
+          dropFromQueue(it.id);
+          toast('سجل من غير مزامنة: ' + ((err && err.message) || 'خطأ'), true);
+        });
+    });
+  }, Promise.resolve()).then(function(){
+    SYNCING = false;
+    if (done) toast('تم رفع ' + done + ' سجل من اللي اتسجل أوفلاين');
+    return done;
+  }, function(e){ SYNCING = false; throw e; });
+}
+/* save that survives a dead connection */
+function saveOrQueue(action, payload, onOk){
+  return call(action, payload).then(onOk, function(err){
+    if (err && err.code === 'NET') {
+      enqueue(action, payload);
+      return onOk({ queued: true });
+    }
+    throw err;
+  });
+}
+
+/* ---- offline patient index ---- */
+function saveIndex(rows, at){
+  try { localStorage.setItem('pr_index', JSON.stringify(rows)); localStorage.setItem('pr_index_at', at || new Date().toISOString()); } catch (e) {}
+}
+function cachedIndex(){ try { return JSON.parse(localStorage.getItem('pr_index') || '[]'); } catch (e) { return []; } }
+function refreshIndex(){
+  if (!online()) return Promise.resolve();
+  var at = localStorage.getItem('pr_index_at');
+  if (at && (Date.now() - new Date(at).getTime()) < 12 * 3600 * 1000 && cachedIndex().length) return Promise.resolve();
+  return call('index', {}).then(function(d){ saveIndex(d.rows, d.built_at); }).catch(function(){});
+}
+
+/* ---- local database on the device: everything works with no internet ---- */
+var LDB = (function(){
+  var p = null;
+  function open(){
+    if (p) return p;
+    p = new Promise(function(res, rej){
+      var rq = indexedDB.open('registry', 1);
+      rq.onupgradeneeded = function(){
+        var db = rq.result;
+        if (!db.objectStoreNames.contains('patients')) db.createObjectStore('patients', { keyPath: 'patient_id' });
+        if (!db.objectStoreNames.contains('records')) db.createObjectStore('records', { keyPath: 'key' });
+      };
+      rq.onsuccess = function(){ res(rq.result); };
+      rq.onerror = function(){ rej(rq.error); };
+    });
+    return p;
+  }
+  function store(name, mode){ return open().then(function(db){ return db.transaction(name, mode).objectStore(name); }); }
+  function putMany(name, items){
+    return store(name, 'readwrite').then(function(st){
+      return new Promise(function(res, rej){
+        var t = st.transaction;
+        items.forEach(function(it){ st.put(it); });
+        t.oncomplete = function(){ res(items.length); };
+        t.onerror = function(){ rej(t.error); };
+      });
+    });
+  }
+  function all(name){
+    return store(name, 'readonly').then(function(st){
+      return new Promise(function(res, rej){
+        var rq = st.getAll();
+        rq.onsuccess = function(){ res(rq.result || []); };
+        rq.onerror = function(){ rej(rq.error); };
+      });
+    });
+  }
+  function get(name, key){
+    return store(name, 'readonly').then(function(st){
+      return new Promise(function(res, rej){
+        var rq = st.get(key);
+        rq.onsuccess = function(){ res(rq.result || null); };
+        rq.onerror = function(){ rej(rq.error); };
+      });
+    });
+  }
+  return { open: open, putMany: putMany, all: all, get: get };
+})();
+
+var TAB_OF = { surgery: 'Surgery', pathology: 'Pathology', chemo: 'chemotherapy', mdt: 'MDT' };
+var KIND_OF = { 'Surgery': 'surgery', 'Pathology': 'pathology', 'chemotherapy': 'chemo', 'MDT': 'mdt' };
+function L2(x){ return x == null ? '' : String(x).trim(); }
+
+/* one row of a tab -> a local record */
+function recFromRow(tab, r){
+  var kind = KIND_OF[tab];
+  var o = { key: '', kind: kind, by_short: (tab === 'chemotherapy' || tab === 'MDT') };
+  if (tab === 'Surgery') { o.patient_id = L2(r[2]); o.id = L2(r[3]); o.date = L2(r[0]); o.notes = L2(r[4]); }
+  else if (tab === 'Pathology') { o.patient_id = L2(r[1]); o.id = L2(r[2]); o.tumor = L2(r[7]); o.type = L2(r[8]); o.lab = L2(r[9]); o.notes = L2(r[10]); }
+  else { o.patient_id = L2(r[2]); o.id = L2(r[3]); o.date = L2(r[0]); }
+  o.key = kind + '|' + o.id;
+  return o;
+}
+/* the records shown on a patient card, from the device */
+function localRecordsFor(patient){
+  return LDB.all('records').then(function(rs){
+    var out = { surgery: [], pathology: [], chemo: [], mdt: [] };
+    rs.forEach(function(r){
+      if (!r) return;
+      var key = r.by_short ? patient.short_no : patient.patient_id;
+      if (r.patient_id === key) out[r.kind].push(r);
+    });
+    return out;
+  });
+}
+function saveLocalPatient(d){
+  if (!d || !d.patient) return Promise.resolve();
+  var recs = [];
+  var map = { surgery: 'Surgery', pathology: 'Pathology', chemo: 'chemotherapy', mdt: 'MDT' };
+  Object.keys(map).forEach(function(k){
+    (d.records && d.records[k] || []).forEach(function(r){
+      var o = { key: k + '|' + r.id, kind: k, patient_id: d.patient.patient_id, id: r.id,
+                date: r.date || '', notes: r.notes || '', tumor: r.tumor || '', type: r.type || '',
+                lab: r.lab || '', by_short: (k === 'chemo' || k === 'mdt') };
+      if (o.by_short) o.patient_id = d.patient.short_no;
+      recs.push(o);
+    });
+  });
+  return LDB.putMany('patients', [d.patient])
+    .then(function(){ return recs.length ? LDB.putMany('records', recs) : null; })
+    .catch(function(){});
+}
+
+/* pull the whole registry down to the device, tab by tab */
+var SYNC_TABS = ['new code', 'Surgery', 'Pathology', 'chemotherapy', 'MDT'];
+function syncAll(onStep){
+  if (!online()) return Promise.resolve(false);
+  var i = 0;
+  return SYNC_TABS.reduce(function(p, tab){
+    return p.then(function(){
+      i++;
+      if (onStep) onStep(i, SYNC_TABS.length, tab);
+      return call('dump', { tab: tab }).then(function(d){
+        var rows = (d && d.rows) || [];
+        if (tab === 'new code') return LDB.putMany('patients', rows);
+        return LDB.putMany('records', rows.map(function(r){ return recFromRow(tab, r); }));
+      }).catch(function(){});
+    });
+  }, Promise.resolve()).then(function(){
+    localStorage.setItem('pr_db_at', new Date().toISOString());
+    return true;
+  });
+}
+function dbAge(){
+  var at = localStorage.getItem('pr_db_at');
+  return at ? new Date(at) : null;
+}
+function dbStale(hours){
+  var at = dbAge();
+  return !at || (Date.now() - at.getTime()) > hours * 3600 * 1000;
+}
+function localSearch(q){
+  var qq = normAr(q);
+  return LDB.all('patients').then(function(ps){
+    var out = [];
+    for (var i = 0; i < ps.length && out.length < 25; i++) {
+      var p = ps[i], name = normAr(p.name), file = normAr(p.patient_id), short = normAr(p.short_no);
+      if (!name && !file) continue;
+      if (file === qq || short === qq || file.indexOf(qq) === 0 || short.indexOf(qq) === 0 ||
+          name.indexOf(qq) === 0 || name.indexOf(qq) !== -1) {
+        p.offline = true; out.push(p);
+      }
+    }
+    return out;
+  });
+}
+
+function offlineSearch(q){
+  var qq = normAr(q), out = [];
+  cachedIndex().forEach(function(r){
+    var name = normAr(r[0]), file = normAr(r[2]), short = normAr(r[1]);
+    var hit = file === qq || short === qq || file.indexOf(qq) === 0 || short.indexOf(qq) === 0 ||
+              name.indexOf(qq) === 0 || name.indexOf(qq) !== -1;
+    if (hit) out.push({ name: r[0], short_no: r[1], patient_id: r[2], age: r[3], tumor: r[4], type: r[5], offline: true });
+  });
+  return out.slice(0, 25);
+}
+
+function handle(err){
+  if (err && (err.code === 'AUTH' || err.code === 'EMPTY')) { STATE.token = ''; localStorage.removeItem(TOKEN_KEY); renderGate(); return; }
+  toast((err && err.message) || 'حصلت مشكلة', true);
+}
+function today(){ var d = new Date(); var m = d.getMonth()+1, day = d.getDate();
+  return d.getFullYear() + '-' + (m<10?'0':'') + m + '-' + (day<10?'0':'') + day; }
+function codeLabel(list, code){
+  var arr = STATE.codes[list] || [];
+  for (var i=0;i<arr.length;i++) if (arr[i].code === code) return arr[i].label_ar ? (arr[i].code + ' — ' + arr[i].label_ar) : arr[i].code;
+  return code || '';
+}
+function opts(list, selected, blank){
+  var arr = STATE.codes[list] || [];
+  var h = blank ? '<option value="">' + esc(blank) + '</option>' : '';
+  arr.forEach(function(o){
+    h += '<option value="' + esc(o.code) + '"' + (o.code === selected ? ' selected' : '') + '>' +
+      esc(o.label_ar ? o.code + ' — ' + o.label_ar : o.code) + '</option>';
+  });
+  if (selected && !arr.some(function(o){ return o.code === selected; }))
+    h += '<option value="' + esc(selected) + '" selected>' + esc(selected) + '</option>';
+  return h;
+}
+function natCode(tabCode){ return '-N' + String(tabCode || '').replace(/^-?N?/, ''); }
+function natOpts(selected){
+  var h = '';
+  STATE.nationalities.forEach(function(n){
+    var v = natCode(n.code);
+    h += '<option value="' + esc(v) + '"' + (v === selected ? ' selected' : '') + '>' + esc(n.country) + '</option>';
+  });
+  if (selected && !STATE.nationalities.some(function(n){ return natCode(n.code) === selected; }))
+    h += '<option value="' + esc(selected) + '" selected>' + esc(selected) + '</option>';
+  return h;
+}
+
+/* ------------------------------------------------------------------ gate */
+function renderGate(msg){
+  $('app').innerHTML =
+    '<div style="height:12vh"></div>' +
+    '<h1 class="center">سجل المرضى</h1>' +
+    '<p class="sub center">ادخل كود الدخول</p>' +
+    '<div class="card">' +
+      '<div class="field"><input id="code" type="tel" inputmode="numeric" autocomplete="off" ' +
+        'placeholder="••••••" style="text-align:center;font-size:26px;letter-spacing:8px"></div>' +
+      '<div class="err" id="gateErr">' + esc(msg || '') + '</div>' +
+      '<button id="go">دخول</button>' +
+    '</div>';
+  $('code').focus();
+  $('go').onclick = function(){
+    var c = ($('code').value || '').replace(/\s/g,'');
+    if (!c) return;
+    $('go').disabled = true; $('go').textContent = '...';
+    call('login', { code: c }).then(function(d){
+      STATE.token = d.token; localStorage.setItem(TOKEN_KEY, d.token); boot();
+    }).catch(function(e){
+      $('go').disabled = false; $('go').textContent = 'دخول';
+      $('gateErr').textContent = e.message || 'الكود غلط';
+    });
+  };
+  $('code').onkeydown = function(e){ if (e.key === 'Enter') $('go').click(); };
+}
+
+function renderSetup(){
+  $('app').innerHTML =
+    '<div style="height:8vh"></div>' +
+    '<h1 class="center">إعداد أول مرة</h1>' +
+    '<p class="sub center">اختار كود دخول للسجل (٤ أرقام أو أكتر). الكود ده بيمنع أي حد تاني يفتح البيانات.</p>' +
+    '<div class="card">' +
+      '<div class="field"><label>كود الدخول</label><input id="c1" type="tel" inputmode="numeric" autocomplete="off" style="text-align:center;font-size:24px;letter-spacing:6px"></div>' +
+      '<div class="field"><label>تأكيد الكود</label><input id="c2" type="tel" inputmode="numeric" autocomplete="off" style="text-align:center;font-size:24px;letter-spacing:6px"></div>' +
+      '<div class="err" id="sErr"></div>' +
+      '<button id="sgo">حفظ وابدأ</button>' +
+    '</div>' +
+    '<p class="muted center">الشاشة دي بتظهر مرة واحدة بس. بعد كده الفتح بكود الدخول.</p>';
+  $('sgo').onclick = function(){
+    var a = ($('c1').value||'').replace(/\s/g,''), b = ($('c2').value||'').replace(/\s/g,'');
+    if (!/^\d{4,12}$/.test(a)) { $('sErr').textContent = 'الكود لازم ٤ أرقام على الأقل'; return; }
+    if (a !== b) { $('sErr').textContent = 'الكودين مش زي بعض'; return; }
+    $('sgo').disabled = true;
+    call('setupCode', { code: a }).then(function(d){
+      STATE.token = d.token; localStorage.setItem(TOKEN_KEY, d.token); boot();
+    }).catch(function(e){ $('sgo').disabled = false; $('sErr').textContent = e.message || 'حصلت مشكلة'; });
+  };
+}
+
+/* ------------------------------------------------------------------ home */
+function renderHome(){
+  var c = STATE.counts || {};
+  $('app').innerHTML =
+    '<div class="hdr"><div class="ttl">سجل المرضى</div>' +
+      '<button class="link" id="gear">⚙︎</button></div>' +
+    '<p class="sub">' + (c['new code']||0) + ' مريض · ' + (c['Surgery']||0) + ' عملية · ' +
+      (c['Pathology']||0) + ' باثولوجي · ' + (c['chemotherapy']||0) + ' كيماوي · ' + (c['MDT']||0) + ' MDT</p>' +
+    '<div id="qbadge" class="hidden"></div>' +
+    (online() ? '' : '<div class="warnbox" style="margin-bottom:12px">مفيش نت: التطبيق شغال من النسخة اللي على الجهاز، وأي حاجة تسجلها هتترفع لوحدها أول ما النت يرجع.</div>') +
+    '<div class="card">' +
+      '<div class="field" style="margin:0"><input id="q" type="search" placeholder="اكتب اسم المريض أو رقم الملف" autocomplete="off"></div>' +
+    '</div>' +
+    '<div class="row" style="margin-bottom:14px">' +
+      '<button class="ghost" id="newp" style="margin:0">+ مريض جديد</button>' +
+      '<button class="ghost" id="xlsx" style="margin:0">تصدير إكسل</button>' +
+    '</div>' +
+    '<div id="results"></div>' +
+    '<button class="link" id="sumBtn" style="margin-top:18px">+ حالة بدون رقم ملف</button>';
+
+  $('gear').onclick = renderSettings;
+  $('newp').onclick = function(){ renderPatientForm(null); };
+  $('xlsx').onclick = function(){ exportExcel($('xlsx')); };
+  $('sumBtn').onclick = renderSumForm;
+
+  var q = $('q');
+  var timer = null;
+  q.oninput = function(){
+    clearTimeout(timer);
+    var v = q.value.trim();
+    if (v.length < 2) { $('results').innerHTML = ''; return; }
+    timer = setTimeout(function(){ doSearch(v); }, 350);
+  };
+  q.onkeydown = function(e){ if (e.key === 'Enter') { clearTimeout(timer); doSearch(q.value.trim()); } };
+  q.focus();
+}
+
+function chipFor(p){
+  var t = p.tumor && p.tumor.indexOf('00000') === -1 ? p.tumor : '';
+  var y = p.type && p.type.indexOf('00000') === -1 ? p.type : '';
+  var s = [t, y].filter(Boolean).join(' · ');
+  return s ? '<span class="chip">' + esc(s) + '</span>' : '';
+}
+
+function doSearch(v){
+  var box = $('results');
+  box.innerHTML = '<div class="center pad"><span class="spin"></span></div>';
+  var done = function(d, offlineMode){
+    if (!d.results.length) { box.innerHTML = '<div class="card center muted">مفيش نتايج لـ «' + esc(v) + '»' + (offlineMode ? ' في الكاش الأوفلاين' : '') + '</div>'; return; }
+    var h = '<div class="card"><ul class="list">';
+    d.results.forEach(function(p){
+      h += '<li data-id="' + esc(p.patient_id) + '">' +
+        '<div class="nm">' + esc(p.name) + chipFor(p) + '</div>' +
+        '<div class="meta">' + esc(p.patient_id) + (p.age !== '' ? ' · ' + esc(p.age) + ' سنة' : '') + '</div></li>';
+    });
+    h += '</ul></div>';
+    box.innerHTML = h;
+    Array.prototype.forEach.call(box.querySelectorAll('li'), function(li){
+      li.onclick = function(){ openPatient(li.getAttribute('data-id')); };
+    });
+  };
+  if (!online()) {
+    localSearch(v).then(function(rows){
+      if (rows.length) { done({ results: rows }, true); return; }
+      var idx = offlineSearch(v);
+      if (idx.length) { done({ results: idx }, true); return; }
+      box.innerHTML = '<div class="card center muted">مفيش نت ومفيش نتايج محفوظة لـ «' + esc(v) + '»</div>';
+    }).catch(function(){ box.innerHTML = '<div class="card center muted">مشكلة في النسخة المحلية</div>'; });
+    return;
+  }
+  call('search', { q: v }).then(function(d){ done(d, false); }).catch(function(e){
+    if (e && e.code === 'NET') {
+      localSearch(v).then(function(rows){
+        if (rows.length) { done({ results: rows }, true); return; }
+        var idx = offlineSearch(v);
+        if (idx.length) { done({ results: idx }, true); return; }
+        box.innerHTML = '<div class="card center muted">مفيش نت ومفيش نتايج محفوظة لـ «' + esc(v) + '»</div>';
+      }).catch(function(){
+        var idx = offlineSearch(v);
+        if (idx.length) { done({ results: idx }, true); return; }
+        box.innerHTML = '<div class="card center muted">مفيش نت ومفيش نتايج محفوظة لـ «' + esc(v) + '»</div>';
+      });
+      return;
+    }
+    box.innerHTML = ''; handle(e);
+  });
+}
+
+/* --------------------------------------------------------------- patient */
+function openPatient(id){
+  if (STATE.patient && STATE.patient.patient_id === id && STATE.records) { renderPatient(); return; }
+  $('app').innerHTML = '<div class="center pad"><span class="spin"></span></div>';
+  call('patient', { patient_id: id }).then(function(d){
+    if (!d.patient) { toast('المريض مش موجود', true); renderHome(); return; }
+    STATE.patient = d.patient; STATE.records = d.records;
+    saveLocalPatient(d);
+    renderPatient();
+  }).catch(function(e){
+    if (e && e.code === 'NET') { openLocal(id); return; }
+    handle(e);
+  });
+}
+/* open a patient from the device when there is no network */
+function openLocal(id){
+  LDB.get('patients', id).then(function(p){
+    if (!p) { toast('المريض ده مش محفوظ على الجهاز', true); renderHome(); return; }
+    return localRecordsFor(p).then(function(recs){
+      STATE.patient = p; STATE.records = recs;
+      renderPatient();
+    });
+  }).catch(function(){ toast('مشكلة في قاعدة البيانات المحلية', true); renderHome(); });
+}
+
+function renderPatient(){
+  var p = STATE.patient, r = STATE.records || {surgery:[],pathology:[],chemo:[],mdt:[]};
+  var h = '<div class="hdr"><button class="link" id="back">‹ رجوع</button>' +
+    '<button class="link" id="edit">تعديل</button></div>' +
+    '<div class="card"><div class="ttl" style="font-size:20px;font-weight:700">' + esc(p.name) + '</div>' +
+    '<div class="muted" style="direction:ltr;unicode-bidi:plaintext;text-align:right;margin-bottom:10px">' +
+      esc(p.patient_id) + ' · ' + esc(p.short_no) + '</div>' +
+    '<dl class="kv">' +
+      '<dt>السن</dt><dd>' + (p.age !== '' ? ltr(p.age) : '—') + '</dd>' +
+      '<dt>الجنسية</dt><dd>' + esc(natName(p.nationality_id)) + '</dd>' +
+      '<dt>الورم</dt><dd>' + ltr(p.tumor) + '</dd>' +
+      '<dt>النوع</dt><dd>' + ltr(p.type) + '</dd>' +
+      '<dt>الحالة</dt><dd>' + ltr(p.status_id) + '</dd>' +
+    '</dl></div>' +
+    '<div class="tabs">' +
+      '<button data-k="surgery">' + ICON.surgery + 'عملية جراحية</button>' +
+      '<button data-k="pathology">' + ICON.pathology + 'باثولوجي</button>' +
+      '<button data-k="chemo">' + ICON.chemo + 'كيماوي</button>' +
+      '<button data-k="mdt">' + ICON.mdt + 'MDT</button>' +
+    '</div>' +
+    section('العمليات', r.surgery, 'surgery') +
+    section('الباثولوجي', r.pathology, 'pathology') +
+    section('الكيماوي', r.chemo, 'chemo') +
+    section('MDT', r.mdt, 'mdt');
+
+  $('app').innerHTML = h;
+  $('back').onclick = renderHome;
+  $('edit').onclick = function(){ renderPatientForm(p); };
+  Array.prototype.forEach.call($('app').querySelectorAll('.tabs button'), function(b){
+    b.onclick = function(){ renderRecordForm(b.getAttribute('data-k'), null); };
+  });
+  Array.prototype.forEach.call($('app').querySelectorAll('.rec'), function(el){
+    el.style.cursor = 'pointer';
+    el.onclick = function(){
+      var kind = el.getAttribute('data-kind');
+      var id = el.getAttribute('data-id');
+      var rec = { id: id, date: el.getAttribute('data-date'), notes: el.getAttribute('data-notes'),
+                  tumor: el.getAttribute('data-tumor'), type: el.getAttribute('data-type'),
+                  lab: el.getAttribute('data-lab'),
+                  seq: (id.split('/')[1] || '1') };
+      renderRecordForm(kind, rec);
+    };
+  });
+}
+
+function section(title, items, kind){
+  var h = '<h2>' + esc(title) + ' (' + items.length + ')</h2><div class="card">';
+  if (!items.length) h += '<div class="muted">لسه مفيش سجلات</div>';
+  items.forEach(function(it){
+    var extra = kind === 'pathology' ? [it.tumor, it.type, it.lab].filter(Boolean).join(' · ') : (it.date || it.notes || '');
+    h += '<div class="rec" data-kind="' + kind + '" data-id="' + esc(it.id) + '" data-row="' + esc(it.row || '') + '"' +
+         ' data-date="' + esc(it.date || '') + '" data-notes="' + esc(it.notes || '') + '"' +
+         ' data-tumor="' + esc(it.tumor || '') + '" data-type="' + esc(it.type || '') + '" data-lab="' + esc(it.lab || '') + '">' +
+         '<span class="id" dir="ltr">' + esc(it.id) + '</span><span class="muted">' + esc(extra) + '</span></div>';
+  });
+  return h + '</div>';
+}
+
+function natName(code){
+  for (var i=0;i<STATE.nationalities.length;i++) if (natCode(STATE.nationalities[i].code) === code) return STATE.nationalities[i].country;
+  return code || '—';
+}
+
+/* ---------------------------------------------------------------- forms */
+function renderPatientForm(p){
+  var isNew = !p;
+  var n = STATE.next || {};
+  var v = p || { nationality_id: '-N01', tumor: '-Tum00000', type: '-Type00000', disease_id: '-BM', status_id: '-111',
+                 patient_id: n.patient_id || '', short_no: n.short_no || '' };
+  $('app').innerHTML =
+    '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">' + (isNew ? 'مريض جديد' : 'تعديل بيانات') + '</div><span style="width:52px"></span></div>' +
+    '<div class="card formcard">' +
+      field('name', 'الاسم بالكامل', '<input id="f_name" value="' + esc(v.name) + '" autocomplete="off">') +
+      field('age', 'السن', '<input id="f_age" type="tel" inputmode="numeric" value="' + esc(v.age) + '">') +
+      field('nationality_id', 'الجنسية', '<select id="f_nationality_id">' + natOpts(v.nationality_id) + '</select>') +
+      field('tumor', 'نوع الورم (Tumor)', '<select id="f_tumor">' + opts('tumor', v.tumor, '— بدون —') + '</select>') +
+      field('type', 'النوع (Type)', '<select id="f_type">' + opts('type', v.type, '— بدون —') + '</select>') +
+      field('disease_id', 'تصنيف المرض (Disease)', '<select id="f_disease_id">' + opts('disease', v.disease_id, '— بدون —') + '</select>') +
+      field('status_id', 'الحالة (Status)', '<select id="f_status_id">' + opts('status', v.status_id, '— بدون —') + '</select>') +
+      field('patient_id', 'رقم الملف', '<input id="f_patient_id" dir="ltr" value="' + esc(v.patient_id) + '">') +
+      field('short_no', 'الرقم المختصر', '<input id="f_short_no" dir="ltr" value="' + esc(v.short_no) + '">') +
+      '<p class="muted">الرقمين بيتولدوا تلقائي — سيبهم زي ما هما إلا لو عندك رقم جاهز.</p>' +
+    '</div>' +
+    '<div class="bar"><div class="wrap"><button id="save">حفظ</button></div></div>';
+
+  $('back').onclick = function(){ if (isNew) renderHome(); else renderPatient(); };
+  $('save').onclick = function(){
+    var data = {};
+    ['name','age','nationality_id','tumor','type','disease_id','status_id','patient_id','short_no'].forEach(function(k){
+      var e = $('f_' + k); data[k] = e ? e.value.trim() : '';
+    });
+    clearErrors();
+    $('save').disabled = true;
+    var payload = { patient: data };
+    if (!isNew && STATE.patient) payload.original_id = STATE.patient.patient_id;
+    saveOrQueue('savePatient', payload, function(d){
+      if (d.queued) {
+        toast('مفيش نت: المريض اتسجل على الجهاز وهيترفع لوحده');
+        renderHome(); return;
+      }
+      if (!d.saved) { $('save').disabled = false; showErrors(d.errors); return; }
+      STATE.next = d.next || STATE.next;
+      toast('تم الحفظ · ' + ltr(d.patient.patient_id));
+      STATE.patient = d.patient;
+      openPatient(d.patient.patient_id);
+    }).catch(function(e){ $('save').disabled = false; handle(e); });
+  };
+}
+
+function renderRecordForm(kind, editing){
+  var p = STATE.patient;
+  var n = STATE.next || {};
+  var titles = { surgery: 'عملية جراحية', pathology: 'باثولوجي', chemo: 'كيماوي', mdt: 'MDT' };
+  var ids = { surgery: n.surgery_id, pathology: n.pathology_id, chemo: n.chemo_id, mdt: n.mdt_id };
+  var body = '';
+  var e0 = editing || {};
+  if (kind === 'surgery') {
+    body = field('date', 'التاريخ', '<input id="f_date" type="date" value="' + esc(e0.date || today()) + '">') +
+           field('notes', 'ملاحظات', '<input id="f_notes" value="' + esc(e0.notes || '') + '" placeholder="اختياري">');
+  } else if (kind === 'pathology') {
+    body = field('tumor', 'نوع الورم', '<select id="f_tumor">' + opts('tumor', e0.tumor || p.tumor, 'اختر') + '</select>') +
+           field('type', 'النوع', '<select id="f_type">' + opts('type', e0.type || p.type, '— بدون —') + '</select>') +
+           field('lab', 'المعمل', '<select id="f_lab">' + opts('lab', e0.lab || '', '— بدون —') + '</select>') +
+           field('seq', 'الرقم الفرعي', '<input id="f_seq" type="tel" inputmode="numeric" value="' + esc(e0.seq || '1') + '">') +
+           field('notes', 'ملاحظات', '<input id="f_notes" value="' + esc(e0.notes || '') + '" placeholder="اختياري">');
+  } else if (kind === 'chemo') {
+    body = field('date', 'التاريخ', '<input id="f_date" type="date" value="' + esc(e0.date || today()) + '">') +
+           field('seq', 'رقم الجلسة / الدورة', '<input id="f_seq" type="tel" inputmode="numeric" value="' + esc(e0.seq || '1') + '">');
+  } else {
+    body = field('date', 'تاريخ الجلسة', '<input id="f_date" type="date" value="' + esc(e0.date || today()) + '">') +
+           field('seq', 'رقم جلسة MDT', '<input id="f_seq" type="tel" inputmode="numeric" value="' + esc(e0.seq || '1') + '">');
+  }
+  $('app').innerHTML =
+    '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">' + titles[kind] + (editing ? ' · تعديل' : '') + '</div><span style="width:52px"></span></div>' +
+    '<p class="sub">' + esc(p.name) + ' · ' + esc(p.patient_id) + '</p>' +
+    '<div class="card formcard">' +
+      '<div class="field"><label>' + (editing ? 'كود السجل' : 'الكود الجديد') + '</label><input readonly dir="ltr" value="' +
+        esc(editing ? editing.id : (kind === 'surgery' ? ids.surgery : kind === 'pathology' ? (ids.pathology + '/1') :
+            kind === 'chemo' ? (ids.chemo + '/1') : (ids.mdt + '/S/1'))) + '"></div>' +
+      body +
+    '</div>' +
+    '<div class="bar"><div class="wrap"><button id="save">حفظ</button></div></div>';
+
+  $('back').onclick = renderPatient;
+  $('save').onclick = function(){
+    var data = { kind: kind, patient_id: p.patient_id, data: {} };
+    ['date','tumor','type','lab','seq','notes'].forEach(function(k){
+      var e = $('f_' + k); if (e) data.data[k] = e.value.trim();
+    });
+    clearErrors(); $('save').disabled = true;
+    var act = editing ? 'updateRecord' : 'saveRecord';
+    if (editing) data.id = editing.id;
+    saveOrQueue(act, data, function(d){
+      if (d.queued) { toast('مفيش نت: السجل اتحفظ على الجهاز وهيترفع لوحده'); renderPatient(); return; }
+      if (!d.saved) { $('save').disabled = false; showErrors(d.errors); return; }
+      STATE.next = d.next || STATE.next;
+      toast('تم الحفظ · ' + ltr(d.id));
+      openPatient(p.patient_id);
+    }).catch(function(e){ $('save').disabled = false; handle(e); });
+  };
+}
+
+function renderSumForm(){
+  $('app').innerHTML =
+    '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">حالة بدون رقم ملف</div><span style="width:52px"></span></div>' +
+    '<div class="card">' +
+      field('name', 'الاسم', '<input id="f_name">') +
+      field('code', 'السبب', '<select id="f_code"><option value="ش.ز">ش.ز</option><option value="ق.ع">ق.ع</option>' +
+        '<option value="و.ن">و.ن</option><option value="حاله خارجيه">حالة خارجية</option></select>') +
+    '</div>' +
+    '<div class="bar"><div class="wrap"><button id="save">حفظ</button></div></div>';
+  $('back').onclick = renderHome;
+  $('save').onclick = function(){
+    clearErrors(); $('save').disabled = true;
+    saveOrQueue('saveSum', { name: $('f_name').value.trim(), code: $('f_code').value }, function(d){
+      if (d.queued) { toast('مفيش نت: اتحفظ على الجهاز وهيترفع لوحده'); renderHome(); return; }
+      if (!d.saved) { $('save').disabled = false; showErrors(d.errors); return; }
+      toast('تم الحفظ'); renderHome();
+    }).catch(function(e){ $('save').disabled = false; handle(e); });
+  };
+}
+
+
+/* ---- Excel export (real .xlsx, built on the device, works offline) ---- */
+var CRC_TABLE = (function(){
+  var t = new Int32Array(256);
+  for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c; }
+  return t;
+})();
+function crc32(buf){
+  var c = -1;
+  for (var i = 0; i < buf.length; i++) c = (c >>> 8) ^ CRC_TABLE[(c ^ buf[i]) & 0xFF];
+  return (c ^ -1) >>> 0;
+}
+function utf8(str){ return new TextEncoder().encode(str); }
+function zipStore(files){
+  var parts = [], central = [], offset = 0;
+  files.forEach(function(f){
+    var name = utf8(f.name), data = f.data, crc = crc32(data);
+    var lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+    lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name, data);
+    var ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true);
+    ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true);
+    ch.setUint16(28, name.length, true); ch.setUint16(30, 0, true); ch.setUint16(32, 0, true);
+    ch.setUint16(34, 0, true); ch.setUint16(36, 0, true); ch.setUint32(38, 0, true); ch.setUint32(42, offset, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    offset += 30 + name.length + data.length;
+  });
+  var cdSize = central.reduce(function(a, b){ return a + b.length; }, 0);
+  var end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob(parts.concat(central, [new Uint8Array(end.buffer)]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function xmlEsc(v){
+  return String(v == null ? '' : v).replace(/[&<>"]/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]; });
+}
+function sheetXml(rows){
+  var body = rows.map(function(r, ri){
+    var cells = r.map(function(v, ci){
+      var ref = String.fromCharCode(65 + (ci % 26)) + (ri + 1);
+      if (v === null || v === undefined || v === '') return '';
+      if (typeof v === 'number' && isFinite(v)) return '<c r="' + ref + '"><v>' + v + '</v></c>';
+      return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + xmlEsc(v) + '</t></is></c>';
+    }).join('');
+    return '<row r="' + (ri + 1) + '">' + cells + '</row>';
+  }).join('');
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' + body + '</sheetData></worksheet>';
+}
+function buildXlsx(sheets){
+  var names = sheets.map(function(s){ return s.name; });
+  var ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    sheets.map(function(s, i){ return '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join('') +
+    '</Types>';
+  var rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+  var wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+    sheets.map(function(s, i){ return '<sheet name="' + xmlEsc(s.name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>'; }).join('') +
+    '</sheets></workbook>';
+  var wbrels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    sheets.map(function(s, i){ return '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join('') +
+    '</Relationships>';
+  var files = [
+    { name: '[Content_Types].xml', data: utf8(ct) },
+    { name: '_rels/.rels', data: utf8(rels) },
+    { name: 'xl/workbook.xml', data: utf8(wb) },
+    { name: 'xl/_rels/workbook.xml.rels', data: utf8(wbrels) }
+  ];
+  sheets.forEach(function(s, i){ files.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', data: utf8(sheetXml(s.rows)) }); });
+  return zipStore(files);
+}
+function downloadBlob(blob, filename){
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+function exportExcel(btn){
+  if (btn) { btn.disabled = true; btn.textContent = 'بيجهز الملف…'; }
+  Promise.all([LDB.all('patients'), LDB.all('records')]).then(function(r){
+    var patients = r[0].slice().sort(function(a, b){ return String(a.patient_id).localeCompare(String(b.patient_id)); });
+    var recs = r[1];
+    var byKind = { surgery: [], pathology: [], chemo: [], mdt: [] };
+    recs.forEach(function(x){ if (byKind[x.kind]) byKind[x.kind].push(x); });
+    var sheets = [
+      { name: 'المرضى', rows: [['الاسم', 'السن', 'الرقم المختصر', 'رقم الملف', 'الجنسية', 'الورم', 'النوع', 'المرض', 'الحالة']].concat(
+        patients.map(function(p){ return [p.name, p.age === '' || p.age == null ? '' : Number(p.age), p.short_no, p.patient_id, p.nationality_id, p.tumor, p.type, p.disease_id, p.status_id]; })) },
+      { name: 'العمليات', rows: [['التاريخ', 'رقم الملف', 'كود العملية', 'ملاحظات']].concat(
+        byKind.surgery.map(function(x){ return [x.date || '', x.patient_id, x.id, x.notes || '']; })) },
+      { name: 'الباثولوجي', rows: [['رقم الملف', 'الكود', 'الورم', 'النوع', 'المعمل', 'ملاحظات']].concat(
+        byKind.pathology.map(function(x){ return [x.patient_id, x.id, x.tumor || '', x.type || '', x.lab || '', x.notes || '']; })) },
+      { name: 'الكيماوي', rows: [['التاريخ', 'الرقم المختصر', 'الكود']].concat(
+        byKind.chemo.map(function(x){ return [x.date || '', x.patient_id, x.id]; })) },
+      { name: 'MDT', rows: [['التاريخ', 'الرقم المختصر', 'الكود']].concat(
+        byKind.mdt.map(function(x){ return [x.date || '', x.patient_id, x.id]; })) }
+    ];
+    var stamp = new Date().toISOString().slice(0, 10);
+    downloadBlob(buildXlsx(sheets), 'سجل-المرضى-' + stamp + '.xlsx');
+    if (btn) { btn.disabled = false; btn.textContent = 'تصدير إكسل'; }
+    toast('تم تنزيل ملف إكسل (' + patients.length + ' مريض)');
+  }).catch(function(e){
+    if (btn) { btn.disabled = false; btn.textContent = 'تصدير إكسل'; }
+    toast('مشكلة في التصدير', true);
+  });
+}
+
+function dbInfo(){
+  var e = $('dbinfo'); if (!e) return;
+  var at = dbAge();
+  Promise.all([LDB.all('patients'), LDB.all('records')]).then(function(r){
+    var when = at ? at.toLocaleString('ar-EG') : 'لسه مفيش تحميل كامل';
+    var t = 'على الجهاز: ' + r[0].length + ' مريض و' + r[1].length + ' سجل · آخر تحديث: ' + when;
+    if (pendingCount()) t += ' · ' + pendingCount() + ' تغيير مستني الرفع';
+    var el = $('dbinfo'); if (el) el.textContent = t;
+  }).catch(function(){});
+}
+function renderSettings(){
+  $('app').innerHTML =
+    '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">إعدادات</div><span style="width:52px"></span></div>' +
+    '<div class="card">' +
+      '<h2 style="margin-top:0">تغيير كود الدخول</h2>' +
+      field('old', 'الكود الحالي', '<input id="f_old" type="tel" inputmode="numeric">') +
+      field('new', 'الكود الجديد', '<input id="f_new" type="tel" inputmode="numeric">') +
+      '<button id="chg">تغيير</button>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h2 style="margin-top:0">قاعدة البيانات على الجهاز</h2>' +
+      '<p class="muted" id="dbinfo">بتحميل…</p>' +
+      '<button class="ghost" id="dbsync">تحديث قاعدة البيانات</button>' +
+      '<button class="ghost" id="xl2" style="margin-top:10px">تصدير إكسل (.xlsx)</button>' +
+    '</div>' +
+    '<div class="card center"><button class="ghost" id="out">خروج</button></div>';
+  $('back').onclick = renderHome;
+  dbInfo();
+  $('xl2').onclick = function(){ exportExcel($('xl2')); };
+  $('dbsync').onclick = function(){
+    if (!online()) { toast('محتاج نت عشان تحدّث قاعدة البيانات', true); return; }
+    $('dbsync').disabled = true;
+    syncAll(function(i, n, tab){ var e = $('dbinfo'); if (e) e.textContent = 'بيحمّل ' + tab + ' (' + i + '/' + n + ')…'; })
+      .then(function(){ $('dbsync').disabled = false; dbInfo(); toast('قاعدة البيانات اتحدثت'); })
+      .catch(function(){ $('dbsync').disabled = false; toast('التحديث وقف', true); });
+  };
+  $('chg').onclick = function(){
+    call('changeCode', { old: $('f_old').value, code: $('f_new').value })
+      .then(function(){ toast('تم تغيير الكود'); renderHome(); })
+      .catch(function(e){ toast(e.message || 'مشكلة', true); });
+  };
+  $('out').onclick = function(){
+    call('logout', {}).catch(function(){});
+    STATE.token = ''; localStorage.removeItem(TOKEN_KEY); renderGate();
+  };
+}
+
+/* --------------------------------------------------------------- helpers */
+function field(id, label, inputHtml){
+  return '<div class="field"><label>' + esc(label) + '</label>' + inputHtml +
+         '<div class="err" id="e_' + id + '"></div></div>';
+}
+function clearErrors(){ Array.prototype.forEach.call(document.querySelectorAll('.err'), function(e){ e.textContent = ''; }); }
+function showErrors(errs){
+  if (!errs) return;
+  var shown = false;
+  Object.keys(errs).forEach(function(k){
+    var e = $('e_' + k);
+    if (e) { e.textContent = errs[k]; shown = true; }
+  });
+  var first = document.querySelector('.err:not(:empty)');
+  if (first) first.scrollIntoView({ block: 'center' });
+  if (!shown) toast(Object.keys(errs).map(function(k){ return errs[k]; }).join(' · '), true);
+}
+
+/* ------------------------------------------------------------------ boot */
+function boot(){
+  $('app').innerHTML = '<div class="center pad"><span class="spin"></span>' +
+    '<div class="muted" id="bootMsg" style="margin-top:12px">بنجهّز التطبيق… أول فتحة بتاخد لحد دقيقة</div></div>';
+  setTimeout(function(){ var m=$('bootMsg'); if (m) m.textContent = 'لسه بيحمّل بيانات المرضى… سيب الشاشة مفتوحة'; }, 9000);
+  call('bootstrap', {}).then(function(d){
+    STATE.codes = d.codes || {}; STATE.nationalities = d.nationalities || [];
+    STATE.counts = d.counts || {}; STATE.next = d.next || {};
+    try { localStorage.setItem('pr_boot', JSON.stringify({ codes: STATE.codes, nationalities: STATE.nationalities, counts: STATE.counts, next: STATE.next })); } catch (e) {}
+    renderHome();
+    updateQueueBadge();
+    syncQueue().then(function(){ if (dbStale(6)) syncAll(); });
+    refreshIndex();
+  }).catch(function(e){
+    if (e.code === 'AUTH') { renderGate(); return; }
+    if (e && e.code === 'NET') { offlineBoot(); return; }
+    handle(e);
+  });
+}
+
+/* no network at all: open the app on the device copy */
+function offlineBoot(){
+  var cached = null;
+  try { cached = JSON.parse(localStorage.getItem('pr_boot') || 'null'); } catch (e) {}
+  if (cached) {
+    STATE.codes = cached.codes || {}; STATE.nationalities = cached.nationalities || [];
+    STATE.counts = cached.counts || {}; STATE.next = cached.next || {};
+  }
+  Promise.all([LDB.all('patients'), LDB.all('records')]).then(function(r){
+    if (!r[0].length && !cached) { renderGate(); return; }
+    if (!STATE.counts) STATE.counts = {};
+    if (r[0].length) STATE.counts['new code'] = r[0].length;
+    renderHome();
+    updateQueueBadge();
+  }).catch(function(){ renderGate(); });
+}
+
+window.addEventListener('online', function(){ toast('النت رجع، برفع اللي متسجل'); syncQueue(); });
+window.addEventListener('offline', function(){ toast('مفيش نت: الشغل هيتحفظ على الجهاز', true); });
+
+(function start(){
+  call('status', {}).then(function(d){
+    if (d && d.needsSetup) { renderSetup(); return; }
+    if (STATE.token) { boot(); return; }
+    renderGate();
+  }).catch(function(){ STATE.token ? boot() : renderGate(); });
+})();
+
+/* ---- keep the page itself on the device so it opens with no internet ---- */
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1') && !/script\.google\.com$/.test(location.hostname)) {
+  window.addEventListener('load', function(){ navigator.serviceWorker.register('./sw.js').catch(function(){}); });
+}
+</script>
+</body>
+</html>
