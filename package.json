@@ -1,7 +1,7 @@
 {
   "name": "patient-registry",
   "productName": "سجل المرضى",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "سجل المرضى - تطبيق تسجيل يعمل أوفلاين",
   "main": "main.js",
   "author": "Tamer Ibrahim",

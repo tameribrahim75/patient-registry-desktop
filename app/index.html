@@ -137,6 +137,7 @@ function call(action, payload){
     return res.data;
   }, function(){ return Promise.reject({ code: 'NET', message: 'مشكلة في الاتصال، جرب تاني' }); });
 }
+var BUILD = 'إصدار 1.2.1 - بحث بالكلمات - 29 ديسمبر 2026';
 function normAr(s){
   return String(s == null ? '' : s).replace(/[\u064B-\u0652\u0670\u0640]/g, '')
     .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
@@ -422,7 +423,8 @@ function renderGate(msg){
         'placeholder="••••••" style="text-align:center;font-size:26px;letter-spacing:8px"></div>' +
       '<div class="err" id="gateErr">' + esc(msg || '') + '</div>' +
       '<button id="go">دخول</button>' +
-    '</div>';
+    '</div>' +
+    '<p class="center muted" style="font-size:12px;margin-top:18px">' + esc(BUILD) + '</p>';
   $('code').focus();
   $('go').onclick = function(){
     var c = ($('code').value || '').replace(/\s/g,'');
@@ -466,6 +468,7 @@ function renderHome(){
   var c = STATE.counts || {};
   $('app').innerHTML =
     '<div class="hdr"><div class="ttl">سجل المرضى</div>' +
+      '<button class="link" id="sync" title="تحديث البيانات">⟳</button>' +
       '<button class="link" id="gear">⚙︎</button></div>' +
     '<p class="sub">' + (c['new code']||0) + ' مريض · ' + (c['Surgery']||0) + ' عملية · ' +
       (c['Pathology']||0) + ' باثولوجي · ' + (c['chemotherapy']||0) + ' كيماوي · ' + (c['MDT']||0) + ' MDT</p>' +
@@ -482,6 +485,22 @@ function renderHome(){
     '<button class="link" id="sumBtn" style="margin-top:18px">+ حالة بدون رقم ملف</button>';
 
   $('gear').onclick = renderSettings;
+  /* manual refresh: push anything pending, then pull all five tabs again */
+  $('sync').onclick = function(){
+    var b = $('sync');
+    if (!online()) { toast('مفيش نت — التحديث محتاج اتصال', true); return; }
+    b.disabled = true; b.textContent = '…';
+    syncQueue().then(function(){
+      return syncAll(function(i, n, tab){ var e = $('sync'); if (e) e.textContent = i + '/' + n; });
+    }).then(function(){
+      b.disabled = false; b.textContent = '⟳';
+      var n = (STATE.counts && STATE.counts['new code']) || '';
+      toast('التحديث خلص' + (n ? ' · ' + n + ' مريض' : ''));
+    }).catch(function(){
+      b.disabled = false; b.textContent = '⟳';
+      toast('التحديث وقف، جرب تاني', true);
+    });
+  };
   $('newp').onclick = function(){ renderPatientForm(null); };
   $('xlsx').onclick = function(){ exportExcel($('xlsx')); };
   $('sumBtn').onclick = renderSumForm;
@@ -529,7 +548,10 @@ function doSearch(v){
       if (rows.length) { done({ results: rows }, true); return; }
       var idx = offlineSearch(v);
       if (idx.length) { done({ results: idx }, true); return; }
-      box.innerHTML = '<div class="card center muted">مفيش نت ومفيش نتايج محفوظة لـ «' + esc(v) + '»</div>';
+      LDB.all('patients').then(function(ps){
+        box.innerHTML = '<div class="card center muted">مفيش نت ومفيش نتايج محفوظة لـ «' + esc(v) + '»<br><span style="font-size:12px">' +
+          'النسخة اللي على الجهاز فيها ' + ps.length + ' مريض · ' + esc(BUILD) + '</span></div>';
+      }).catch(function(){});
     }).catch(function(){ box.innerHTML = '<div class="card center muted">مشكلة في النسخة المحلية</div>'; });
     return;
   }
