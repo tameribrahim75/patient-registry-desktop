@@ -128,6 +128,8 @@
   .statcard{margin:0 0 8px !important}
   .stattable,.colchart{overflow:visible !important}
   .colchart{flex-wrap:wrap !important}
+  /* لو طباعة «من غير خلفيات»، العمود يفضل باين بحدوده */
+  .colchart .colbar{border:1px solid #374151 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .stattable table{min-width:0 !important}
   .brandfooter{padding-top:10px !important}
 }
@@ -923,6 +925,8 @@ function buildXlsx(sheets){
   sheets.forEach(function(s, i){ files.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', data: utf8(sheetXml(s.rows)) }); });
   return zipStore(files);
 }
+/* الأسماء لاتينية عن قصد: المتصفحات (و Electron) بتستبدل أي اسم فيه حروف
+   عربية بـ «download» من غير امتداد، والملف بيبقى مش قابل للفتح بالدبل كليك. */
 function downloadBlob(blob, filename){
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1154,7 +1158,7 @@ function exportStats(){
       { name: 'أكثر المرضى', rows: [['الاسم','عدد السجلات','رقم الملف']].concat(d.topPatients.map(function(t){ return [t[0], t[1], t[2]]; })) }
     ];
     var stamp = new Date().toISOString().slice(0, 10);
-    downloadBlob(buildXlsx(sheets), 'إحصائيات-سجل-المرضى-' + stamp + '.xlsx');
+    downloadBlob(buildXlsx(sheets), 'registry-stats-' + stamp + '.xlsx');
     toast('تم تصدير الإحصائيات');
   }).catch(function(){ toast('مشكلة في التصدير', true); });
 }
@@ -1179,7 +1183,7 @@ function exportExcel(btn){
         byKind.mdt.map(function(x){ return [x.date || '', x.patient_id, x.id]; })) }
     ];
     var stamp = new Date().toISOString().slice(0, 10);
-    downloadBlob(buildXlsx(sheets), 'سجل-المرضى-' + stamp + '.xlsx');
+    downloadBlob(buildXlsx(sheets), 'registry-patients-' + stamp + '.xlsx');
     if (btn) { btn.disabled = false; btn.textContent = 'تصدير إكسل'; }
     toast('تم تنزيل ملف إكسل (' + patients.length + ' مريض)');
   }).catch(function(e){
@@ -1849,7 +1853,7 @@ function qExport(){
         return f ? qVal(f, row) : (row[c[1]] === undefined || row[c[1]] === null ? '' : row[c[1]]);
       });
     })) });
-  downloadBlob(buildXlsx(sheets), 'استعلام-سجل-المرضى-' + new Date().toISOString().slice(0, 10) + '.xlsx');
+  downloadBlob(buildXlsx(sheets), 'registry-query-' + new Date().toISOString().slice(0, 10) + '.xlsx');
   toast('تم تصدير نتيجة الاستعلام');
 }
 
