@@ -1,7 +1,7 @@
 {
   "name": "patient-registry",
   "productName": "سجل المرضى",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "description": "سجل المرضى - تطبيق تسجيل يعمل أوفلاين",
   "main": "main.js",
   "author": "Tamer Ibrahim",
@@ -13,8 +13,8 @@
     "pack:dir": "electron-builder --dir"
   },
   "devDependencies": {
-    "electron": "^32.0.0",
-    "electron-builder": "^25.0.0",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0",
     "electron-packager": "^17.1.2"
   },
   "build": {
