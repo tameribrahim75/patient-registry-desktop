@@ -182,7 +182,7 @@ function call(action, payload){
     return res.data;
   }, function(){ return Promise.reject({ code: 'NET', message: 'مشكلة في الاتصال، جرب تاني' }); });
 }
-var BUILD = 'إصدار 1.3.0 - أدوار ومستخدمين وحذف ناعم وطباعة - 30 ديسمبر 2026';
+var BUILD = 'إصدار 1.4.0 - المرفقات (PDF وصور) - 30 ديسمبر 2026';
 function normAr(s){
   return String(s == null ? '' : s).replace(/[\u064B-\u0652\u0670\u0640]/g, '')
     .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
@@ -704,6 +704,7 @@ function renderPatient(){
       '<button data-k="chemo">' + ICON.chemo + 'كيماوي</button>' +
       '<button data-k="mdt">' + ICON.mdt + 'MDT</button>' +
     '</div>' +
+    attachCard(p.patient_id, '', '') +
     timelineCard(p, r) +
     section('العمليات', r.surgery, 'surgery') +
     section('الباثولوجي', r.pathology, 'pathology') +
@@ -712,6 +713,7 @@ function renderPatient(){
 
   $('app').innerHTML = h;
   $('back').onclick = renderHome;
+  attachBind();
   $('edit').onclick = function(){ renderPatientForm(p); };
   if ($('pprint')) $('pprint').onclick = printScreen;
   if ($('pdel')) $('pdel').onclick = function(){
@@ -853,12 +855,14 @@ function renderRecordForm(kind, editing){
         esc(editing ? editing.id : (kind === 'surgery' ? ids.surgery : kind === 'pathology' ? (ids.pathology + '/1') :
             kind === 'chemo' ? (ids.chemo + '/1') : (ids.mdt + '/S/1'))) + '"></div>' +
       body +
+      (editing ? attachCard(p.patient_id, kind === 'surgery' ? 'Surgery' : kind === 'pathology' ? 'Pathology' : kind === 'chemo' ? 'chemotherapy' : 'MDT', editing.id) : '') +
     '</div>' +
     '<div class="bar"><div class="wrap">' + (editing ? '' :
       '<button class="ghost" id="save2" style="margin-bottom:8px">حفظ وإضافة سجل آخر</button>') +
       '<button id="save">حفظ</button></div></div>';
 
   $('back').onclick = renderPatient;
+  attachBind();
   var again = false;
   if ($('save2')) $('save2').onclick = function(){ again = true; $('save').click(); };
   $('save').onclick = function(){
@@ -1512,6 +1516,15 @@ function renderSettings(){
       '<p class="muted" id="xlstatus" style="margin:10px 0 0"></p>' +
       '<div id="xlpreview"></div>' +
     '</div>' +
+    (roleAtLeast('administrator') ? '<div class="card">' +
+      '<h2 style="margin-top:0">مخزن المرفقات</h2>' +
+      '<p class="muted" id="stinfo">بتحميل…</p>' +
+      field('sturl', 'رابط سكربت التخزين (اختياري)', '<input id="f_sturl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">') +
+      field('stsec', 'المفتاح', '<input id="f_stsec" dir="ltr" placeholder="المفتاح المشترك">') +
+      '<button class="ghost" id="stsave">حفظ الإعداد</button>' +
+      '<button class="ghost" id="stlocal" style="margin-top:10px">استخدم درايف حساب التطبيق ده</button>' +
+      '<p class="muted" style="font-size:12px;margin-top:8px">المرفقات مش هتشتغل غير لما تحدد مكانها: يا رابط سكربت التخزين والمفتاح (لو التخزين على حساب تاني)، يا «استخدم درايف الحساب ده» لو عايزها على درايف صاحب التطبيق.</p>' +
+      '</div>' : '') +
     (roleAtLeast('editor') ? '<div class="card">' +
       '<h2 style="margin-top:0">المراجعة والحذف</h2>' +
       '<p class="muted">الدور بتاعك: ' + esc(roleName(myRole())) + (STATE.user ? ' · ' + esc(STATE.user) : '') + '</p>' +
@@ -1522,6 +1535,22 @@ function renderSettings(){
       '</div>' : '') +
     '<div class="card center"><button class="ghost" id="out">خروج</button></div>';
   $('back').onclick = renderHome;
+  if ($('stsave')) {
+    call('storageStatus', {}).then(function(d){
+      if ($('stinfo')) $('stinfo').textContent = !d || d.mode === 'off' ? 'مش متظبط — المرفقات متوقفة'
+        : (d.mode === 'remote' ? 'مخزن خارجي متظبط' : 'التخزين على درايف حساب التطبيق');
+      if (d && d.url && $('f_sturl')) $('f_sturl').value = d.url;
+    }).catch(function(){});
+    if ($('stlocal')) $('stlocal').onclick = function(){
+      if (!confirm('المرفقات هتتخزن على درايف الحساب اللي شغال عليه التطبيق. متأكد؟')) return;
+      call('setStorageConfig', { local: true }).then(function(){ toast('اتظبط على درايف الحساب ده'); }).catch(handle);
+    };
+    $('stsave').onclick = function(){
+      call('setStorageConfig', { url: ($('f_sturl').value || '').trim(), secret: ($('f_stsec').value || '').trim() })
+        .then(function(){ toast('اتحفظ'); })
+        .catch(handle);
+    };
+  }
   if ($('pending')) $('pending').onclick = renderPending;
   if ($('missing')) $('missing').onclick = renderMissing;
   if ($('users')) $('users').onclick = renderUsers;
@@ -2066,6 +2095,13 @@ var GUIDE = [
     'حذف مجموعة: من الاستعلام الحر — نزّل النتيجة بالأسماء والعدد، راجعها، وبعدها احذفهم كلهم بنفس الطريقة (حذف ناعم + استرجاع جماعي).',
     'كل عملية حذف أو استرجاع بتتسجل في «_log» بالتاريخ والوقت والمستخدم.'
   ]},
+  { t: 'المرفقات (PDF وصور)', b: [
+    'لكل مريض ولكل سجل (عملية، باثولوجي، كيماوي، MDT) قسم «المرفقات»: تختار ملف PDF أو صورة (أو تصوّر الورقة بالموبايل) ويترفع.',
+    'الحد ٥ ميجا للملف الواحد، والصور بتتضغط تلقائي قبل الرفع (أقصى بعد 1600 بكسل).',
+    'المرفقات بتتخزن على الدرايف اللي حدده المدير من ⚙︎ ← «مخزن المرفقات» — مش على درايف الباحث بالغلط. لو مش متظبط، الرفع بيقول «مخزن المرفقات مش متظبط».',
+    'الفتح من داخل التطبيق (زر «فتح»)، والحذف للمحرر والمدير بس (الملف بيروح للتراش وسجله بيتعلم محذوف).',
+    'المرفقات محتاجة نت، والصور والملفات مش بتتنزل على الجهاز مع النسخة المحلية.'
+  ]},
   { t: 'الطباعة وحفظ PDF', b: [
     'شاشة الإحصائيات: زر 🖨 بيطبع الشاشة على A4 (كروت وجداول ورسوم)، ومن حوار الطباعة تختار «حفظ كـ PDF».',
     'ملف المريض: زر 🖨 في شاشة المريض بيطبع بياناته وكل سجلاته مرتبة.',
@@ -2146,6 +2182,104 @@ var GUIDE = [
 
 
 
+
+
+/* ---- attachments (PDF / images) ----------------------------------------- */
+function attachCard(patientId, tab, recordId){
+  var canAdd = roleAtLeast('author');
+  return '<div class="card" id="attachcard" data-pid="' + esc(patientId) + '" data-tab="' + esc(tab || '') + '" data-rid="' + esc(recordId || '') + '">' +
+    '<div class="stattitle">المرفقات</div>' +
+    '<div id="alist"><span class="spin"></span></div>' +
+    (canAdd ? '<input type="file" id="afile" accept="application/pdf,image/jpeg,image/png,image/webp" style="margin-top:10px">' +
+      '<div class="muted" id="astat" style="font-size:12px">PDF أو صورة، بحد أقصى ٥ ميجا للملف.</div>' : '') +
+    '</div>';
+}
+function attachBind(){
+  var card = $('attachcard');
+  if (!card) return;
+  var pid = card.getAttribute('data-pid'), tab = card.getAttribute('data-tab'), rid = card.getAttribute('data-rid');
+  loadAttach(pid, tab, rid);
+  if ($('afile')) $('afile').onchange = function(){
+    var f = this.files && this.files[0];
+    if (!f) return;
+    var st = $('astat');
+    st.textContent = 'بيتجهز…';
+    prepFile(f).then(function(prep){
+      if (prep.error) { st.textContent = prep.error; return; }
+      st.textContent = 'بيرفع…';
+      return call('attachUpload', { patient_id: pid, tab: tab, record_id: rid, filename: prep.name, mime: prep.mime,
+        data: prep.data, requestId: uid() }).then(function(d){
+        if (!d || !d.saved) { st.textContent = (d && d.errors && (d.errors.data || d.errors.mime || d.errors.filename)) || 'مش قادر أرفع'; return; }
+        st.textContent = 'اترفع · ' + prep.name;
+        $('afile').value = '';
+        loadAttach(pid, tab, rid);
+      });
+    }).catch(function(e){ st.textContent = (e && e.message) || 'خطأ في الرفع'; });
+  };
+}
+function prepFile(file){
+  var MAX = 5 * 1024 * 1024;
+  if (file.type === 'application/pdf') {
+    if (file.size > MAX) return Promise.resolve({ error: 'الملف أكبر من ٥ ميجا' });
+    return new Promise(function(res){
+      var r = new FileReader();
+      r.onload = function(){ res({ name: file.name, mime: 'application/pdf', data: String(r.result).split(',')[1] }); };
+      r.onerror = function(){ res({ error: 'مش قادر أقرا الملف' }); };
+      r.readAsDataURL(file);
+    });
+  }
+  if (!/^image\//.test(file.type)) return Promise.resolve({ error: 'النوع مش مدعوم — PDF أو صورة' });
+  return new Promise(function(res){
+    var img = new Image();
+    var url = URL.createObjectURL(file);
+    img.onload = function(){
+      var max = 1600, w = img.width, h = img.height;
+      if (w > max || h > max) { var k = Math.min(max / w, max / h); w = Math.round(w * k); h = Math.round(h * k); }
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      c.getContext('2d').drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      var dataUrl = c.toDataURL('image/jpeg', 0.8);
+      var b64 = dataUrl.split(',')[1];
+      if (b64.length * 0.75 > MAX) { res({ error: 'الصورة أكبر من ٥ ميجا بعد الضغط' }); return; }
+      res({ name: file.name.replace(/\.[^.]+$/, '') + '.jpg', mime: 'image/jpeg', data: b64 });
+    };
+    img.onerror = function(){ URL.revokeObjectURL(url); res({ error: 'الصورة مش مقروءة' }); };
+    img.src = url;
+  });
+}
+function loadAttach(pid, tab, rid){
+  var box = $('alist');
+  if (!box) return;
+  call('attachList', { patient_id: pid, tab: tab || '', record_id: rid || '' }).then(function(d){
+    var rows = (d && d.entries) || [];
+    if (!rows.length) { box.innerHTML = '<p class="muted">مفيش مرفقات.</p>'; return; }
+    box.innerHTML = rows.map(function(a, i){
+      return '<div class="rec"><span class="muted">' + esc(a.filename) + ' · ' + esc(kb(a.size)) + ' · ' + esc(a.uploaded_at || '') +
+        (a.uploaded_by ? ' · ' + esc(a.uploaded_by) : '') + '</span>' +
+        '<span><button class="link" data-open="' + esc(a.id) + '">فتح</button>' +
+        (roleAtLeast('editor') ? '<button class="link" data-del="' + esc(a.id) + '">حذف</button>' : '') + '</span></div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('button[data-open]'), function(b){
+      b.onclick = function(){ openAttach(b.getAttribute('data-open')); };
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('button[data-del]'), function(b){
+      b.onclick = function(){
+        if (!confirm('حذف المرفق؟')) return;
+        call('attachDelete', { id: b.getAttribute('data-del') }).then(function(){ loadAttach(pid, tab, rid); }).catch(handle);
+      };
+    });
+  }).catch(function(e){ box.innerHTML = '<p class="muted">' + esc((e && e.message) || 'مش قادر أجيب المرفقات') + '</p>'; });
+}
+function kb(n){ n = Number(n) || 0; return n > 1048576 ? (n / 1048576).toFixed(1) + ' ميجا' : Math.max(1, Math.round(n / 1024)) + ' كيلو'; }
+function openAttach(id){
+  call('attachGet', { id: id }).then(function(d){
+    if (!d || !d.ok) { toast((d && d.error) || 'مش قادر أفتح الملف', true); return; }
+    var bin = atob(d.data), arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    var url = URL.createObjectURL(new Blob([arr], { type: d.mime || 'application/octet-stream' }));
+    window.open(url, '_blank');
+  }).catch(handle);
+}
 
 /* ---- timeline for one patient ------------------------------------------- */
 function timelineCard(p, r){
