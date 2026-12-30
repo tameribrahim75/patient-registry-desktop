@@ -182,7 +182,7 @@ function call(action, payload){
     return res.data;
   }, function(){ return Promise.reject({ code: 'NET', message: 'مشكلة في الاتصال، جرب تاني' }); });
 }
-var BUILD = 'إصدار 1.4.0 - المرفقات (PDF وصور) - 30 ديسمبر 2026';
+var BUILD = 'إصدار 1.4.1 - تثبيت نسخة على حساب الأدمن - 30 ديسمبر 2026';
 function normAr(s){
   return String(s == null ? '' : s).replace(/[\u064B-\u0652\u0670\u0640]/g, '')
     .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
@@ -1517,6 +1517,23 @@ function renderSettings(){
       '<div id="xlpreview"></div>' +
     '</div>' +
     (roleAtLeast('administrator') ? '<div class="card">' +
+      '<h2 style="margin-top:0">حساب الأدمن (مكان البيانات)</h2>' +
+      '<p class="muted" style="font-size:13px">البيانات دلوقتي على حساب صاحب التطبيق الحالي. عشان تبقى على حساب الأدمن نفسه، اعمل الخطوات دي مرة واحدة من حسابك:</p>' +
+      '<ol style="font-size:13px;line-height:1.9;padding-inline-start:20px">' +
+        '<li>افتح script.google.com من حسابك ← New project.</li>' +
+        '<li>الصق ملف التطبيق اللي هيوصلك (ملف واحد فيه كل حاجة).</li>' +
+        '<li>Run ← اختار SETUP ← authorize مرة واحدة ← Allow. (السكربت هيعمل شيت جديد باسم «سجل المرضى — البيانات» في درايفك.)</li>' +
+        '<li>Deploy ← New deployment ← Web app ← Execute as: Me ← Who has access: Anyone ← Deploy.</li>' +
+        '<li>انسخ لينك /exec اللي هيظهر والصقه تحت.</li>' +
+      '</ol>' +
+      '<button class="ghost" id="copyinstall" style="margin-bottom:10px">انسخ ملف التطبيق (للصق في المشروع الجديد)</button>' +
+      '<p class="muted" id="copynote" style="font-size:12px;margin:0 0 12px"></p>' +
+      field('home', 'لينك التطبيق الجديد (/exec)', '<input id="f_home" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">') +
+      '<button class="ghost" id="homesave">حفظ اللينك</button>' +
+      '<button class="ghost" id="hometest" style="margin-top:10px">اختبر الاتصال</button>' +
+      '<p class="muted" id="homenote" style="font-size:12px;margin-top:8px"></p>' +
+      '</div>' : '') +
+    (roleAtLeast('administrator') ? '<div class="card">' +
       '<h2 style="margin-top:0">مخزن المرفقات</h2>' +
       '<p class="muted" id="stinfo">بتحميل…</p>' +
       field('sturl', 'رابط سكربت التخزين (اختياري)', '<input id="f_sturl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">') +
@@ -1535,6 +1552,55 @@ function renderSettings(){
       '</div>' : '') +
     '<div class="card center"><button class="ghost" id="out">خروج</button></div>';
   $('back').onclick = renderHome;
+  if ($('homesave')) {
+    call('adminHome', {}).then(function(d){
+      if ($('f_home') && d && d.url) $('f_home').value = d.url;
+      if ($('homenote')) $('homenote').textContent = d && d.url
+        ? 'اللينك متسجل. نقل البيانات هيتفعل في التحديث اللي بعده — مفيش حاجة اتنقلت لحد دلوقتي.'
+        : 'التطبيق الحالي شغال على: ' + ((d && d.current) || '—');
+    }).catch(function(){});
+    $('homesave').onclick = function(){
+      call('adminHome', { url: ($('f_home').value || '').trim() }).then(function(){
+        toast('اتحفظ'); if ($('homenote')) $('homenote').textContent = 'اللينك متسجل. اضغط «اختبر الاتصال» للتأكد قبل أي نقل بيانات.';
+      }).catch(handle);
+    };
+    if ($('copyinstall')) $('copyinstall').onclick = function(){
+      var u = 'install/Code.gs';
+      fetch(u).then(function(r){ return r.text(); }).then(function(txt){
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(txt).then(function(){
+            if ($('copynote')) $('copynote').textContent = 'اتنسخ (' + Math.round(txt.length / 1024) + ' كيلو). الصقه في ملف Code.gs في المشروع الجديد.';
+          });
+        }
+        window.open(u, '_blank');
+        if ($('copynote')) $('copynote').textContent = 'مفتوح في تاب جديد — انسخ الكل (Ctrl+A ثم Ctrl+C) والصقه.';
+      }).catch(function(){
+        window.open(u, '_blank');
+        if ($('copynote')) $('copynote').textContent = 'مفتوح في تاب جديد — انسخ الكل والصقه في المشروع الجديد.';
+      });
+    };
+    if ($('hometest')) $('hometest').onclick = function(){
+      var url = ($('f_home').value || '').trim();
+      var note = $('homenote');
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec/.test(url)) { note.textContent = 'اللينك لازم يكون لينك /exec من النشر.'; return; }
+      note.textContent = 'بختبر…';
+      fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'status', payload: {} }) })
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          if (d && d.ok) {
+            note.textContent = d.data && d.data.needsSetup
+              ? 'اتصل — النسخة جديدة ولسه محتاجة SETUP. شغّل SETUP عندك أول مرة.'
+              : 'اتصل بنجاح — التطبيق الجديد شغال ومظبوط.';
+            STATE.homeOk = true;
+          } else {
+            note.textContent = 'اتصل بس الرد مش متوقع: ' + ((d && d.message) || '');
+            STATE.homeOk = false;
+          }
+        })
+        .catch(function(){ note.textContent = 'مش قادر أتصل باللينك. اتأكد إنه منشور كـ Web app وأن الوصول Anyone.'; STATE.homeOk = false; });
+    };
+  }
   if ($('stsave')) {
     call('storageStatus', {}).then(function(d){
       if ($('stinfo')) $('stinfo').textContent = !d || d.mode === 'off' ? 'مش متظبط — المرفقات متوقفة'
