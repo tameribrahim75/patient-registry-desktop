@@ -94,12 +94,14 @@
   .rec .id{direction:ltr;unicode-bidi:plaintext;font-weight:600}
   #statsbody{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
   @media(min-width:780px){#statsbody{grid-template-columns:1fr 1fr}#statsbody>p,#statsbody>.brandfooter{grid-column:1/-1}}
-  .bars{margin-top:4px}
-  .barrow{display:flex;align-items:center;gap:8px;margin:5px 0}
-  .barlabel{flex:0 0 88px;font-size:12px;color:#1f2937;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .bartrack{flex:1 1 auto;background:#f1f5f9;border-radius:6px;height:14px;overflow:hidden;min-width:0}
-  .barfill{display:block;height:100%;border-radius:6px}
-  .barval{flex:0 0 46px;font-size:11px;color:#6b7280;text-align:left}
+  /* أعمدة رأسية: كل عمود بقيمته وفوقه رقمه، والقائمة الطويلة تتزحلق أفقيًا
+     على الموبايل بدل ما تتزنق أو تتقطع */
+  .colchart{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 6px;padding:8px 2px 2px}
+  .colchart .col{flex:0 0 46px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:0}
+  .colchart .colval{font-size:11px;color:#6b7280;line-height:1.2;margin-bottom:3px;white-space:nowrap}
+  .colchart .coltrack{height:104px;width:100%;display:flex;align-items:flex-end;justify-content:center}
+  .colchart .colbar{display:block;width:100%;max-width:30px;border-radius:5px 5px 0 0;min-height:2px}
+  .colchart .collabel{font-size:10px;color:#374151;margin-top:5px;width:100%;height:2.8em;line-height:1.25;overflow:hidden;text-align:center;word-break:break-word}
   .statcard{background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:14px;min-width:0;overflow:hidden}
   .stattitle{font-weight:700;font-size:15px;color:#111827;margin-bottom:6px}
   .statbig{font-size:26px;font-weight:800;color:#0f172a;margin-bottom:4px}
@@ -119,7 +121,8 @@
   .card,.statcard{box-shadow:none !important;border:1px solid #d1d5db !important;break-inside:avoid;page-break-inside:avoid}
   #statsbody{display:block !important}
   .statcard{margin:0 0 8px !important}
-  .stattable{overflow:visible !important}
+  .stattable,.colchart{overflow:visible !important}
+  .colchart{flex-wrap:wrap !important}
   .stattable table{min-width:0 !important}
   .brandfooter{padding-top:10px !important}
 }
@@ -1021,19 +1024,26 @@ function codeSafe(txt){
   }
   return esc(t);
 }
-/* horizontal bars in plain HTML: Arabic labels stay correct in RTL and the
-   whole thing reflows on a phone without any bidi surprises */
+/* vertical columns in plain HTML (never SVG: SVG mangles Arabic in some
+   browsers). Labels wrap to two lines and the row scrolls sideways on a phone
+   instead of squashing, so long Arabic names and month labels stay readable. */
+function colLabel(v){
+  var t = String(v == null ? '' : v);
+  var m = /^(\d{4})-(\d{2})$/.exec(t);
+  if (m) return esc(m[2] + '/' + m[1].slice(2));      // 2025-08 -> 08/25
+  return codeSafe(t);
+}
 function svgBars(list, colour){
   if (!list.length) return '<p class="muted">مفيش بيانات</p>';
   var max = Math.max.apply(null, list.map(function(x){ return x[1]; }).concat([1]));
   var c = colour || '#1f6feb';
-  var h = '<div class="bars">';
+  var h = '<div class="colchart">';
   list.forEach(function(p, i){
-    var w = Math.max(2, Math.round(p[1] * 100 / max));
-    h += '<div class="barrow">' +
-      '<span class="barlabel" title="' + esc(String(p[0])) + '">' + codeSafe(p[0]) + '</span>' +
-      '<span class="bartrack"><span class="barfill" style="width:' + w + '%;background:' + c + ';opacity:' + (0.55 + 0.45 * (1 - i / Math.max(1, list.length))).toFixed(2) + '"></span></span>' +
-      '<span class="barval">' + p[1] + '</span>' +
+    var pct = Math.max(2, Math.round(p[1] * 100 / max));
+    h += '<div class="col" title="' + esc(String(p[0])) + ' — ' + p[1] + '">' +
+      '<div class="colval">' + p[1] + '</div>' +
+      '<div class="coltrack"><span class="colbar" style="height:' + pct + '%;background:' + c + ';opacity:' + (0.55 + 0.45 * (1 - i / Math.max(1, list.length))).toFixed(2) + '"></span></div>' +
+      '<div class="collabel">' + colLabel(p[0]) + '</div>' +
       '</div>';
   });
   return h + '</div>';
