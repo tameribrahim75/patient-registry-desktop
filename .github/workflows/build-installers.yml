@@ -1,0 +1,87 @@
+name: build-installers
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install
+      - run: npx electron-builder --win --x64 --publish never
+      - name: portable zip
+        shell: pwsh
+        run: Compress-Archive -Path out/win-unpacked/* -DestinationPath out/PatientRegistry-1.6.7-win-portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            out/*.exe
+            out/*.zip
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    continue-on-error: true
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install
+      # build the .app bundles only; the zip is made after ad-hoc signing so the
+      # signature survives the archive
+      - run: npx electron-builder --mac --x64 --arm64 --dir --publish never
+      - name: ad-hoc sign
+        run: |
+          for app in out/mac*/*.app; do
+            echo "signing $app"
+            codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict "$app" || true
+          done
+      - name: zip the signed apps
+        run: |
+          cd out
+          for app in mac*/*.app; do
+            name=$(basename "$app" .app)
+            arch=$(echo "$app" | sed -E 's#mac(-[a-z]+)?/##; s#/.*##')
+            ditto -c -k --sequesterRsrc --keepParent "$app" "${name}-${arch}-app-signed.zip"
+          done
+          ls -l *.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-apps
+          path: out/*-app-signed.zip
+
+  release:
+    needs: [windows, macos]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: list
+        run: find artifacts -type f | head -20
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.6.7
+          name: سجل المرضى 1.6.7
+          body: |
+            نسخة 1.6.7 — إصلاحات المراجعة الثانية.
+
+            **ويندوز:** شغّل `PatientRegistry-Setup-1.6.7.exe`، أو فك `PatientRegistry-1.6.7-win-portable.zip` وشغّل التطبيق من غير تثبيت.
+            عند أول تشغيل هتلاقي تحذير SmartScreen («Windows protected your PC») لأن النسخة مش موقّعة بشهادة مدفوعة: اضغط More info ثم Run anyway.
+
+            **ماك:** فك الـzip واسحب التطبيق لمجلد Applications. أول مرة: كليك يمين على التطبيق ثم Open (أو Settings ← Privacy & Security ← Open Anyway)، لأن النسخة موقّعة توقيعًا محليًا (ad-hoc) ومش موثّقة عند Apple.
+          files: |
+            artifacts/windows-installer/*
+            artifacts/macos-apps/*
+          fail_on_unmatched_files: false

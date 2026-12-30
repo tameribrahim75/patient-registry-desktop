@@ -185,7 +185,7 @@ function call(action, payload){
     return res.data;
   }, function(){ return Promise.reject({ code: 'NET', message: 'مشكلة في الاتصال، حاول مرة أخرى' }); });
 }
-var BUILD = 'الإصدار 1.6.5 - تقوية أمنية - 30 ديسمبر 2026';
+var BUILD = 'الإصدار 1.6.7 - إصلاحات المراجعة الثانية - 30 ديسمبر 2026';
 function normAr(s){
   return String(s == null ? '' : s).replace(/[\u064B-\u0652\u0670\u0640]/g, '')
     .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
@@ -276,9 +276,11 @@ function saveOrQueue(action, payload, onOk){
   payload = payload || {};
   if (!payload.requestId) payload.requestId = uid();   // same id on retry: the server saves once
   return call(action, payload).then(onOk, function(err){
-    if (err && err.code === 'NET') {
+    // NET: no connection. AUTH: the 6-hour session expired mid-entry. Both keep
+    // the work on the device instead of throwing the form away.
+    if (err && (err.code === 'NET' || err.code === 'AUTH')) {
       enqueue(action, payload);
-      return onOk({ queued: true });
+      return onOk({ queued: true, reason: err.code });
     }
     throw err;
   });
@@ -353,7 +355,23 @@ var LDB = (function(){
       });
     });
   }
-  return { open: open, putMany: putMany, all: all, get: get, clearAll: clearAll };
+  /* replace everything in a single transaction: a pull that stops halfway must
+     not leave the device with an empty or partial registry */
+  function replaceAll(patients, records){
+    return open().then(function(db){
+      return new Promise(function(res, rej){
+        var t = db.transaction(['patients', 'records'], 'readwrite');
+        var sp = t.objectStore('patients'), sr = t.objectStore('records');
+        sp.clear(); sr.clear();
+        (patients || []).forEach(function(it){ sp.put(it); });
+        (records || []).forEach(function(it){ sr.put(it); });
+        t.oncomplete = function(){ res((patients || []).length); };
+        t.onerror = function(){ rej(t.error); };
+        t.onabort = function(){ rej(t.error); };
+      });
+    });
+  }
+  return { open: open, putMany: putMany, all: all, get: get, clearAll: clearAll, replaceAll: replaceAll };
 })();
 
 var TAB_OF = { surgery: 'Surgery', pathology: 'Pathology', chemo: 'chemotherapy', mdt: 'MDT' };
@@ -404,24 +422,26 @@ function saveLocalPatient(d){
 var SYNC_TABS = ['new code', 'Surgery', 'Pathology', 'chemotherapy', 'MDT'];
 function syncAll(onStep){
   if (!online()) return Promise.resolve(false);
-  var i = 0;
-  // a full pull replaces the device copy, so patients deleted on the server
-  // disappear from the device too (nothing is left behind to read)
-  return LDB.clearAll().catch(function(){}).then(function(){
+  var i = 0, patients = null, records = [];
+  // Download every tab FIRST. The device copy is replaced in one transaction only
+  // after all of them arrived: a dropped connection used to leave it empty or
+  // half-filled while the screen still said «تم التحديث».
   return SYNC_TABS.reduce(function(p, tab){
     return p.then(function(){
       i++;
       if (onStep) onStep(i, SYNC_TABS.length, tab);
       return call('dump', { tab: tab }).then(function(d){
         var rows = (d && d.rows) || [];
-        if (tab === 'new code') return LDB.putMany('patients', rows);
-        return LDB.putMany('records', rows.map(function(r){ return recFromRow(tab, r); }));
-      }).catch(function(){});
+        if (tab === 'new code') { patients = rows; return; }
+        records = records.concat(rows.map(function(r){ return recFromRow(tab, r); }));
+      });
     });
   }, Promise.resolve()).then(function(){
+    if (!patients) throw { code: 'NET', message: 'لم يكتمل تنزيل البيانات' };
+    return LDB.replaceAll(patients, records);
+  }).then(function(){
     localStorage.setItem('pr_db_at', new Date().toISOString());
     return true;
-  });
   });
 }
 function dbAge(){
@@ -575,22 +595,30 @@ function renderSetup(){
   $('app').innerHTML =
     '<div style="height:8vh"></div>' +
     '<h1 class="center">إعداد أول مرة</h1>' +
-    '<p class="sub center">اختر كود دخول للسجل (٤ أرقام أو أكثر). هذا الكود يمنع أي شخص آخر من فتح البيانات.</p>' +
+    '<p class="sub center">اختر كود دخول للسجل (٨ أرقام على الأقل). هذا الكود يمنع أي شخص آخر من فتح البيانات.</p>' +
     '<div class="card">' +
       '<div class="field"><label>كود الدخول</label><input id="c1" type="tel" inputmode="numeric" autocomplete="off" style="text-align:center;font-size:24px;letter-spacing:6px"></div>' +
       '<div class="field"><label>تأكيد الكود</label><input id="c2" type="tel" inputmode="numeric" autocomplete="off" style="text-align:center;font-size:24px;letter-spacing:6px"></div>' +
+      '<div class="field" id="sSecWrap" style="display:none"><label>رمز الإعداد لمرة واحدة</label>' +
+        '<input id="c3" type="tel" inputmode="numeric" autocomplete="off" dir="ltr">' +
+        '<p class="muted" style="font-size:12px">بعد تصفير الكود، اطلب الرمز من محرر السكربت: شغّل الدالة SHOW_SETUP_SECRET.</p></div>' +
       '<div class="err" id="sErr"></div>' +
       '<button id="sgo">حفظ وابدأ</button>' +
     '</div>' +
     '<p class="muted center">تظهر هذه الشاشة مرة واحدة فقط. بعد ذلك يكون الفتح بكود الدخول.</p>';
   $('sgo').onclick = function(){
     var a = ($('c1').value||'').replace(/\s/g,''), b = ($('c2').value||'').replace(/\s/g,'');
-    if (!/^\d{4,12}$/.test(a)) { $('sErr').textContent = 'الكود لازم ٤ أرقام على الأقل'; return; }
+    if (!/^\d{8,12}$/.test(a)) { $('sErr').textContent = 'الكود لازم ٨ أرقام على الأقل'; return; }
     if (a !== b) { $('sErr').textContent = 'الكودان غير متطابقين'; return; }
     $('sgo').disabled = true;
-    call('setupCode', { code: a }).then(function(d){
+    var secret = ($('c3') && $('c3').value || '').replace(/\s/g, '');
+    call('setupCode', { code: a, secret: secret }).then(function(d){
       STATE.token = d.token; localStorage.setItem(TOKEN_KEY, d.token); boot();
-    }).catch(function(e){ $('sgo').disabled = false; $('sErr').textContent = e.message || 'حدثت مشكلة'; });
+    }).catch(function(e){
+      $('sgo').disabled = false;
+      if (e && e.code === 'SECRET') { $('sSecWrap').style.display = ''; }
+      $('sErr').textContent = e.message || 'حدثت مشكلة';
+    });
   };
 }
 
@@ -619,6 +647,7 @@ function renderHome(){
     '<div style="text-align:center;margin-top:14px"><button class="link" id="guide">دليل الاستخدام وتعليمات العمل</button></div>';
 
   $('gear').onclick = renderSettings;
+  updateQueueBadge();          // pending and failed entries stay visible on the home screen
   /* manual refresh: push anything pending, then pull all five tabs again */
   $('sync').onclick = function(){
     var b = $('sync');
@@ -665,7 +694,7 @@ function doSearch(v){
   var box = $('results');
   box.innerHTML = '<div class="center pad"><span class="spin"></span></div>';
   var done = function(d, offlineMode){
-    if (!d.results.length) { box.innerHTML = '<div class="card center muted">لا يوجد إنترنتايج لـ «' + esc(v) + '»' + (offlineMode ? ' في الكاش الأوفلاين' : '') + '</div>'; return; }
+    if (!d.results.length) { box.innerHTML = '<div class="card center muted">لا توجد نتائج لـ «' + esc(v) + '»' + (offlineMode ? ' في الكاش الأوفلاين' : '') + '</div>'; return; }
     var note = d.results.length + ' نتيجة' +
       (d.total && d.total > d.results.length ? ' من ' + d.total + ' - أضف حرفين إذا لم تجده' : '');
     var h = '<div class="muted" style="margin:0 2px 8px">' + esc(note) + '</div><div class="card"><ul class="list">';
@@ -712,11 +741,14 @@ function doSearch(v){
 
 /* --------------------------------------------------------------- patient */
 function openPatient(id){
-  if (STATE.patient && STATE.patient.patient_id === id && STATE.records) { renderPatient(); return; }
+  // the cached records belong to the patient they were fetched for: after saving
+  // a new patient this used to show the previous patient's records under the new name
+  if (STATE.patient && STATE.patient.patient_id === id && STATE.records && STATE.recordsFor === id) { renderPatient(); return; }
+  STATE.records = null; STATE.recordsFor = null;
   $('app').innerHTML = '<div class="center pad"><span class="spin"></span></div>';
   call('patient', { patient_id: id }).then(function(d){
     if (!d.patient) { toast('المريض غير موجود', true); renderHome(); return; }
-    STATE.patient = d.patient; STATE.records = d.records;
+    STATE.patient = d.patient; STATE.records = d.records; STATE.recordsFor = id;
     saveLocalPatient(d);
     renderPatient();
   }).catch(function(e){
@@ -729,7 +761,7 @@ function openLocal(id){
   LDB.get('patients', id).then(function(p){
     if (!p) { toast('هذا المريض غير محفوظ على الجهاز', true); renderHome(); return; }
     return localRecordsFor(p).then(function(recs){
-      STATE.patient = p; STATE.records = recs;
+      STATE.patient = p; STATE.records = recs; STATE.recordsFor = id;
       renderPatient();
     });
   }).catch(function(){ toast('مشكلة في قاعدة البيانات المحلية', true); renderHome(); });
@@ -794,7 +826,7 @@ function renderPatient(){
       var rec = { id: id, date: el.getAttribute('data-date'), notes: el.getAttribute('data-notes'),
                   tumor: el.getAttribute('data-tumor'), type: el.getAttribute('data-type'),
                   lab: el.getAttribute('data-lab'),
-                  seq: (id.split('/')[1] || '1') };
+                  seq: (String(id).split('/').filter(Boolean).pop() || '1') };
       renderRecordForm(kind, rec);
     };
   });
@@ -822,8 +854,11 @@ function natName(code){
 function renderPatientForm(p){
   var isNew = !p;
   var n = STATE.next || {};
+  // A new patient leaves both numbers empty so the server assigns them. Offline
+  // the device cannot know the next number, and two offline entries used to take
+  // the same one; the expected value is only a hint now.
   var v = p || { nationality_id: '', tumor: '', type: '', disease_id: '', status_id: '',
-                 patient_id: n.patient_id || '', short_no: n.short_no || '' };
+                 patient_id: '', short_no: '' };
   $('app').innerHTML =
     '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">' + (isNew ? 'مريض جديد' : 'تعديل بيانات') + '</div><span style="width:52px"></span></div>' +
     '<div class="card formcard">' +
@@ -835,8 +870,10 @@ function renderPatientForm(p){
       field('type', 'النوع (Type)', '<select id="f_type">' + opts('type', v.type, '— بدون —') + '</select>') +
       field('disease_id', 'تصنيف المرض (Disease)', '<select id="f_disease_id">' + opts('disease', v.disease_id, '— بدون —') + '</select>') +
       field('status_id', 'الحالة (Status)', '<select id="f_status_id">' + opts('status', v.status_id, '— بدون —') + '</select>') +
-      field('patient_id', 'رقم الملف', '<input id="f_patient_id" dir="ltr" value="' + esc(v.patient_id) + '"' + (isNew ? '' : ' readonly') + '>') +
-      field('short_no', 'الرقم المختصر', '<input id="f_short_no" dir="ltr" value="' + esc(v.short_no) + '"' + (isNew ? '' : ' readonly') + '>') +
+      field('patient_id', 'رقم الملف', '<input id="f_patient_id" dir="ltr" value="' + esc(v.patient_id) + '"' +
+        (isNew ? ' placeholder="' + esc(n.patient_id || 'يُولَّد تلقائيًا') + '"' : ' readonly') + '>') +
+      field('short_no', 'الرقم المختصر', '<input id="f_short_no" dir="ltr" value="' + esc(v.short_no) + '"' +
+        (isNew ? ' placeholder="' + esc(n.short_no || 'يُولَّد تلقائيًا') + '"' : ' readonly') + '>') +
       '<p class="muted">يُولَّد الرقمان تلقائيًا — وبعد أول حفظ لا يتغيران. إذا كان لديك رقم جاهز فاكتبه قبل أول حفظ.</p>' +
     '</div>' +
     '<div class="bar"><div class="wrap"><button id="save">حفظ</button></div></div>';
@@ -873,6 +910,7 @@ function renderPatientForm(p){
       STATE.next = d.next || STATE.next;
       toast('تم الحفظ · ' + ltr(d.patient.patient_id));
       STATE.patient = d.patient;
+      STATE.records = null; STATE.recordsFor = null;   // always fetch this patient's own records
       openPatient(d.patient.patient_id);
     }).catch(function(e){ $('save').disabled = false; handle(e); });
   };
@@ -889,8 +927,10 @@ function renderRecordForm(kind, editing){
     body = field('date', 'التاريخ', '<input id="f_date" type="date" value="' + esc(e0.date || '') + '">') +
            field('notes', 'ملاحظات', '<input id="f_notes" value="' + esc(e0.notes || '') + '" placeholder="اختياري">');
   } else if (kind === 'pathology') {
-    body = field('tumor', 'نوع الورم', '<select id="f_tumor">' + opts('tumor', e0.tumor || p.tumor, 'اختر') + '</select>') +
-           field('type', 'النوع', '<select id="f_type">' + opts('type', e0.type || p.type, '— بدون —') + '</select>') +
+    body = field('tumor', 'نوع الورم', '<select id="f_tumor">' + opts('tumor', e0.tumor || '', 'اختر') + '</select>') +
+           field('type', 'النوع', '<select id="f_type">' + opts('type', e0.type || '', '— بدون —') + '</select>') +
+           '<p class="muted" style="margin:-6px 0 10px"><button class="link" id="copytp">انسخ نوع ورم المريض (' +
+             esc((p.tumor || '—') + ' / ' + (p.type || '—')) + ')</button></p>' +
            field('lab', 'المعمل', '<select id="f_lab">' + opts('lab', e0.lab || '', '— بدون —') + '</select>') +
            field('seq', 'الرقم الفرعي', '<input id="f_seq" type="tel" inputmode="numeric" value="' + esc(e0.seq || '1') + '">') +
            field('notes', 'ملاحظات', '<input id="f_notes" value="' + esc(e0.notes || '') + '" placeholder="اختياري">');
@@ -915,8 +955,11 @@ function renderRecordForm(kind, editing){
       '<button class="ghost" id="save2" style="margin-bottom:8px">حفظ وإضافة سجل آخر</button>') +
       '<button id="save">حفظ</button></div></div>';
 
-  $('back').onclick = renderPatient;
-  attachBind();
+  if ($('copytp')) $('copytp').onclick = function(){
+    if ($('f_tumor')) $('f_tumor').value = p.tumor || '';
+    if ($('f_type')) $('f_type').value = p.type || '';
+  };
+  $('back').onclick = function(){ renderRecord(); };
   var again = false;
   if ($('save2')) $('save2').onclick = function(){ again = true; $('save').click(); };
   $('save').onclick = function(){
@@ -1060,6 +1103,14 @@ var STATS = { patients: [], records: [], ready: false };
 function statsLoad(){
   return Promise.all([LDB.all('patients'), LDB.all('records')]).then(function(r){
     STATS.patients = r[0] || []; STATS.records = r[1] || []; STATS.ready = true;
+    // chemotherapy and MDT rows are stored against the short number while every
+    // other row uses the file number: without this mapping the repeat rate, the
+    // top-ten table and the records-by-tumour table all ignored both of them
+    var byShort = {};
+    STATS.patients.forEach(function(p){ if (p.short_no) byShort[String(p.short_no)] = p.patient_id; });
+    STATS.records.forEach(function(rec){
+      if (rec && rec.by_short && byShort[String(rec.patient_id)]) rec.patient_id = byShort[String(rec.patient_id)];
+    });
     return STATS;
   });
 }
@@ -1823,10 +1874,12 @@ function renderSettings(){
   };
   $('out').onclick = function(){
     var pending = readQueue().length;
-    var msg = pending
-      ? 'فيه ' + pending + ' سجل لم يُرفع بعد. الخروج سيمسح نسخة الجهاز، وهذه السجلات لن تُرفع. هل تريد الخروج؟'
-      : 'الخروج يمسح نسخة البيانات الموجودة على هذا الجهاز. متابعة؟';
-    if (!confirm(msg)) return;
+    if (pending) {
+      // signing out wipes the device copy; anything not uploaded would be lost
+      toast('فيه ' + pending + ' سجل لم يُرفع بعد. اتصل بالإنترنت واضغط ⟳ لرفعها قبل الخروج', true);
+      return;
+    }
+    if (!confirm('الخروج يمسح نسخة البيانات الموجودة على هذا الجهاز. متابعة؟')) return;
     call('logout', {}).catch(function(){});
     STATE.token = ''; STATE.user = ''; STATE.role = '';
     localStorage.removeItem(TOKEN_KEY); localStorage.removeItem('pr_user'); localStorage.removeItem('pr_role');
@@ -1950,6 +2003,14 @@ function qMatch(row, filters){
     if (op === 'notempty') { if (v === '') return false; continue; }
     if (op === 'contains') { if (normAr(v).indexOf(normAr(want)) === -1) return false; continue; }
     if (op === 'gt' || op === 'lt') {
+      // parseFloat('2024-06-01') is 2024: a date compared as a number only
+      // compares the year, so ISO date and month fields compare as text
+      var isDate = /^\d{4}-\d{2}(-\d{2})?$/.test(v) && /^\d{4}-\d{2}(-\d{2})?$/.test(want);
+      if (isDate) {
+        var c = String(v).localeCompare(String(want));
+        if (op === 'gt' ? c <= 0 : c >= 0) return false;
+        continue;
+      }
       var a = parseFloat(v), b = parseFloat(want);
       if (isNaN(a) || isNaN(b)) return false;
       if (op === 'gt' ? a <= b : a >= b) return false;
@@ -2130,20 +2191,6 @@ function qOut(){
     (roleAtLeast('administrator') && r.total ? '<button class="ghost" id="q_del" style="margin-top:10px">حذف المجموعة (نقل للمحذوفين)</button>' : '') +
     '</div>';
 
-  if ($('q_del')) $('q_del').onclick = function(){
-    var ids = [], names = [];
-    (r.rows || []).forEach(function(row){
-      var pid = (QSTATE.base === 'patient') ? row.patient_id : (row.patient_id || row.patient || '');
-      if (pid && ids.indexOf(pid) === -1) { ids.push(pid); if (names.length < 5) names.push((row.name || '') + ' — ' + pid); }
-    });
-    if (!ids.length) { toast('لا يوجد مرضى في النتيجة', true); return; }
-    if (!confirm('ستنتقل ' + ids.length + ' مريض وسجلاتهم لـ «المحذوفون»:\n\n' + names.join('\n') +
-                 (ids.length > names.length ? '\n…' : '') + '\n\nيمكنك إرجاعهم من ⚙︎ ← المحذوفون. تحذف؟')) return;
-    call('deleteGroup', { ids: ids }).then(function(d){
-      toast('نُقلوا: ' + (d && d.deleted || 0) + ' مريض');
-      QSTATE.result = null; qOut(); syncAll().catch(function(){});
-    }).catch(handle);
-  };
 
   if (r.groups && r.groups.length) {
     var agg = {}, order = [];
@@ -2179,6 +2226,22 @@ function qOut(){
       }).join('') + '</tr>';
     }).join('') + '</table></div></div>';
   out.innerHTML = h;
+  if ($('q_del')) $('q_del').onclick = function(){
+    var ids = [], names = [];
+    (r.rows || []).forEach(function(row){
+      var pid = (QSTATE.base === 'patient') ? row.patient_id : (row.patient_id || row.patient || '');
+      if (pid && ids.indexOf(pid) === -1) { ids.push(pid); if (names.length < 5) names.push((row.name || '') + ' — ' + pid); }
+    });
+    if (!ids.length) { toast('لا يوجد مرضى في النتيجة', true); return; }
+    if (!QSTATE.filters.length) { toast('الحذف يحتاج فلترًا: بلا فلتر يعني كل المرضى', true); return; }
+    var typed = prompt('ستنتقل ' + ids.length + ' مريض وسجلاتهم إلى «المحذوفون»:\n\n' + names.join('\n') +
+                       (ids.length > names.length ? '\n…' : '') + '\n\nاكتب العدد ' + ids.length + ' للتأكيد:');
+    if (String(typed || '').trim() !== String(ids.length)) { toast('لم يتأكد الحذف', true); return; }
+    call('deleteGroup', { ids: ids }).then(function(d){
+      toast('نُقلوا: ' + (d && d.deleted || 0) + ' مريض');
+      QSTATE.result = null; qOut(); syncAll().catch(function(){});
+    }).catch(handle);
+  };
 }
 
 function qExport(){
@@ -2240,6 +2303,15 @@ function exportDeid(){
     toast('تعذّر توليد أكواد البحث: ' + ((e && e.message) || '') + ' — لم يُصدَّر شيء', true);
   });
 }
+/* A filter on a name or a file number would put the identity of every row into
+   the «de-identified» file itself, so only the shape of the query is written. */
+function deidFilterText(){
+  var ID_FIELDS = { name: 1, patient_id: 1, short_no: 1, p_name: 1, p_id: 1 };
+  var risky = QSTATE.filters.some(function(fl){ return ID_FIELDS[fl.field]; });
+  if (risky) return 'محجوبة: الاستعلام فيه فلتر على حقل معرِّف (الاسم أو رقم الملف)';
+  return qFilterText();
+}
+
 function writeDeid(r, rows, codes){
   var out = [];
   var cols = ['كود البحث', 'السن', 'الجنسية', 'المحافظة', 'نوع الورم', 'النوع', 'تصنيف المرض', 'الحالة', 'السجل', 'التاريخ'];
@@ -2265,7 +2337,7 @@ function writeDeid(r, rows, codes){
     { name: 'منزوع الهوية', rows: [
       ['سجل المرضى — نسخة بحثية منزوعة الهوية'],
       ['المرجع', 'بدون اسم وبدون رقم ملف؛ كل مريض له كود بحث ثابت'],
-      ['الفلاتر', qFilterText()],
+      ['الفلاتر', deidFilterText()],
       ['عدد الصفوف', out.length],
       ['التاريخ', new Date().toISOString().slice(0, 10)]
     ] },
