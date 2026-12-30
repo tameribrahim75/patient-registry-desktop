@@ -94,6 +94,11 @@
   .rec .id{direction:ltr;unicode-bidi:plaintext;font-weight:600}
   #statsbody{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
   @media(min-width:780px){#statsbody{grid-template-columns:1fr 1fr}#statsbody>p,#statsbody>.brandfooter{grid-column:1/-1}}
+  /* صفوف فلتر الاستعلام الحر */
+  .qrow{display:grid;grid-template-columns:1fr 1fr 44px;gap:6px;margin-bottom:8px;align-items:center}
+  .qrow select,.qrow input{width:100%;min-width:0;font-size:15px;padding:10px}
+  .qrow .qf{grid-column:1/-1}
+  .qrow .qx{width:44px;padding:10px 0;background:#fff;border:1px solid var(--line);border-radius:12px;color:var(--warn);font-size:16px;cursor:pointer}
   /* أعمدة رأسية: كل عمود بقيمته وفوقه رقمه، والقائمة الطويلة تتزحلق أفقيًا
      على الموبايل بدل ما تتزنق أو تتقطع */
   .colchart{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 6px;padding:8px 2px 2px}
@@ -529,6 +534,7 @@ function renderHome(){
       '<button class="ghost" id="newp" style="margin:0">+ مريض جديد</button>' +
       '<button class="ghost" id="xlsx" style="margin:0">تصدير إكسل</button>' +
       '<button class="ghost" id="stats" style="margin:0">إحصائيات</button>' +
+      '<button class="ghost" id="qry" style="margin:0">استعلام حر</button>' +
     '</div>' +
     '<div id="results"></div>' +
     '<button class="link" id="sumBtn" style="margin-top:18px">+ حالة بدون رقم ملف</button>' +
@@ -554,6 +560,7 @@ function renderHome(){
   $('newp').onclick = function(){ renderPatientForm(null); };
   $('xlsx').onclick = function(){ exportExcel($('xlsx')); };
   $('stats').onclick = function(){ renderStats(); };
+  $('qry').onclick = renderQuery;
   $('sumBtn').onclick = renderSumForm;
 
   var q = $('q');
@@ -1496,6 +1503,393 @@ function renderSettings(){
     call('logout', {}).catch(function(){});
     STATE.token = ''; localStorage.removeItem(TOKEN_KEY); renderGate();
   };
+}
+
+/* ------------------------------------------------------------ استعلام حر
+   أي حقل من أي تبويب، أي فلتر، وأي توليفة تجميع. الحساب كله على النسخة
+   المحفوظة على الجهاز، فالاستعلام بيسأل في كل المرضى وكل السجلات وبيشتغل
+   بدون نت. النتيجة: عدد + رسم أعمدة + جدول توفيق + قائمة + تصدير إكسل. */
+var QSTATE = { base: 'patient', filters: [], g1: '', g2: '', cache: null, result: null };
+var QKIND = { surgery: 'عملية جراحية', pathology: 'باثولوجي', chemo: 'كيماوي', mdt: 'MDT' };
+var QOPS = [
+  { v: '=', l: 'يساوي' }, { v: 'contains', l: 'يحتوي' },
+  { v: 'gt', l: 'أكبر من' }, { v: 'lt', l: 'أقل من' },
+  { v: 'empty', l: 'فاضي' }, { v: 'notempty', l: 'مش فاضي' }
+];
+
+var QF_PAT = [
+  { k: 'name', l: 'الاسم', t: 'text' },
+  { k: 'patient_id', l: 'رقم الملف', t: 'text' },
+  { k: 'short_no', l: 'الرقم المختصر', t: 'text' },
+  { k: 'age', l: 'السن', t: 'num' },
+  { k: 'ageBand', l: 'الفئة العمرية', t: 'text', get: function(p){ return ageBand(p.age); } },
+  { k: 'governorate', l: 'المحافظة / المنطقة', t: 'text' },
+  { k: 'nationality', l: 'الجنسية', t: 'lookup', get: function(p){ return natName(p.nationality_id); } },
+  { k: 'tumor', l: 'نوع الورم', t: 'code' },
+  { k: 'type', l: 'النوع', t: 'code' },
+  { k: 'disease_id', l: 'تصنيف المرض', t: 'code' },
+  { k: 'status_id', l: 'الحالة', t: 'code' },
+  { k: 'regYear', l: 'سنة التسجيل', t: 'text', get: function(p){ var m = pMonth(p); return m ? String(m.y) : ''; } },
+  { k: 'regMonth', l: 'شهر التسجيل', t: 'text', get: function(p){ var m = pMonth(p); return m ? m.key : ''; } },
+  { k: 'recCount', l: 'عدد السجلات', t: 'num' }
+];
+
+var QF_REC = [
+  { k: 'kindLabel', l: 'نوع السجل', t: 'text' },
+  { k: 'id', l: 'كود السجل', t: 'text' },
+  { k: 'date', l: 'تاريخ السجل', t: 'date' },
+  { k: 'recYear', l: 'سنة السجل', t: 'text' },
+  { k: 'recMonth', l: 'شهر السجل', t: 'text' },
+  { k: 'tumor', l: 'نوع الورم (باثولوجي)', t: 'code' },
+  { k: 'type', l: 'النوع (باثولوجي)', t: 'code' },
+  { k: 'lab', l: 'المعمل', t: 'code' },
+  { k: 'p_name', l: 'اسم المريض', t: 'text' },
+  { k: 'p_gov', l: 'محافظة المريض', t: 'text' },
+  { k: 'p_nat', l: 'جنسية المريض', t: 'text' },
+  { k: 'p_tumor', l: 'ورم المريض', t: 'code' },
+  { k: 'p_type', l: 'نوع المريض', t: 'code' },
+  { k: 'p_status', l: 'حالة المريض', t: 'code' },
+  { k: 'p_year', l: 'سنة تسجيل المريض', t: 'text' },
+  { k: 'p_ageBand', l: 'فئة عمر المريض', t: 'text' }
+];
+
+function qFields(){ return QSTATE.base === 'patient' ? QF_PAT : QF_REC; }
+function qField(k){
+  var a = qFields();
+  for (var i = 0; i < a.length; i++) if (a[i].k === k) return a[i];
+  return null;
+}
+function qLabel(k){ var f = qField(k); return f ? f.l : k; }
+function qVal(f, row){
+  if (!f) return '';
+  var v = f.get ? f.get(row) : row[f.k];
+  return v === null || v === undefined ? '' : String(v);
+}
+
+/* one row per patient, or one row per record with the patient's fields joined in */
+function qLoad(){
+  return Promise.all([LDB.all('patients'), LDB.all('records')]).then(function(res){
+    var P = res[0] || [], R = res[1] || [];
+    var counts = {};
+    R.forEach(function(r){ if (r.patient_id) counts[r.patient_id] = (counts[r.patient_id] || 0) + 1; });
+    if (QSTATE.base === 'patient') {
+      return P.map(function(p){
+        var o = {};
+        for (var k in p) o[k] = p[k];
+        o.recCount = counts[p.patient_id] || 0;
+        return o;
+      });
+    }
+    var byId = {}, byShort = {};
+    P.forEach(function(p){
+      if (p.patient_id) byId[p.patient_id] = p;
+      if (p.short_no) byShort[p.short_no] = p;
+    });
+    return R.map(function(r){
+      var o = {};
+      for (var k in r) o[k] = r[k];
+      var p = r.by_short ? byShort[r.patient_id] : byId[r.patient_id];
+      o.p_name = p ? p.name : '';
+      o.p_gov = p ? (p.governorate || '') : '';
+      o.p_nat = p ? natName(p.nationality_id) : '';
+      o.p_tumor = p ? p.tumor : '';
+      o.p_type = p ? p.type : '';
+      o.p_status = p ? p.status_id : '';
+      var m = p ? pMonth(p) : null;
+      o.p_year = m ? String(m.y) : '';
+      o.p_ageBand = p ? ageBand(p.age) : '';
+      o.kindLabel = QKIND[r.kind] || r.kind || '';
+      o.recYear = String(r.date || '').slice(0, 4);
+      o.recMonth = String(r.date || '').slice(0, 7);
+      return o;
+    });
+  });
+}
+
+function qMatch(row, filters){
+  for (var i = 0; i < filters.length; i++) {
+    var fl = filters[i];
+    if (!fl.field) continue;
+    var f = qField(fl.field);
+    if (!f) continue;
+    var v = qVal(f, row).trim();
+    var want = String(fl.value === undefined || fl.value === null ? '' : fl.value).trim();
+    var op = fl.op || '=';
+    if (op === 'empty') { if (v !== '') return false; continue; }
+    if (op === 'notempty') { if (v === '') return false; continue; }
+    if (op === 'contains') { if (normAr(v).indexOf(normAr(want)) === -1) return false; continue; }
+    if (op === 'gt' || op === 'lt') {
+      var a = parseFloat(v), b = parseFloat(want);
+      if (isNaN(a) || isNaN(b)) return false;
+      if (op === 'gt' ? a <= b : a >= b) return false;
+      continue;
+    }
+    if (normAr(v) !== normAr(want)) return false;
+  }
+  return true;
+}
+
+function qGroup(rows, g1, g2){
+  var f1 = qField(g1), f2 = g2 ? qField(g2) : null;
+  var map = {}, order = [];
+  rows.forEach(function(r){
+    var a = qVal(f1, r) || 'غير مسجل';
+    var b = f2 ? (qVal(f2, r) || 'غير مسجل') : '';
+    var key = a + '\u0001' + b;
+    if (!map[key]) { map[key] = { a: a, b: b, n: 0 }; order.push(key); }
+    map[key].n++;
+  });
+  return order.map(function(k){ return map[k]; });
+}
+
+function qGroupOpts(sel){
+  var h = '<option value="">بدون تجميع</option>';
+  qFields().forEach(function(f){
+    h += '<option value="' + esc(f.k) + '"' + (f.k === sel ? ' selected' : '') + '>' + esc(f.l) + '</option>';
+  });
+  return h;
+}
+
+function qValueOpts(fieldKey){
+  var f = qField(fieldKey);
+  if (!fieldKey || !f || f.t === 'num' || f.t === 'date') return [];
+  var seen = {}, out = [];
+  (QSTATE.cache || []).forEach(function(r){
+    var v = qVal(f, r).trim();
+    if (!v || seen[v]) return;
+    seen[v] = 1; out.push(v);
+  });
+  out.sort(function(a, b){ return String(a).localeCompare(String(b)); });
+  return out.slice(0, 60);
+}
+
+function renderQuery(){
+  $('app').innerHTML =
+    '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">استعلام حر</div>' +
+    '<button class="link" id="qx" title="تصدير النتيجة">⤓</button></div>' +
+    '<div class="card">' +
+      field('q_base', 'البيانات', '<select id="q_base">' +
+        '<option value="patient"' + (QSTATE.base === 'patient' ? ' selected' : '') + '>المرضى</option>' +
+        '<option value="record"' + (QSTATE.base === 'record' ? ' selected' : '') + '>السجلات (عمليات / باثولوجي / كيماوي / MDT)</option>' +
+        '</select>') +
+      '<div id="q_filters"></div>' +
+      '<button class="ghost" id="q_add" style="margin:0 0 14px">+ فلتر</button>' +
+      field('q_g1', 'تجميع حسب', '<select id="q_g1">' + qGroupOpts(QSTATE.g1) + '</select>') +
+      field('q_g2', 'وتقسيم تاني (اختياري)', '<select id="q_g2">' + qGroupOpts(QSTATE.g2) + '</select>') +
+      '<div class="row"><button id="q_run">احسب</button>' +
+        '<button class="ghost" id="q_save">حفظ الاستعلام</button>' +
+        '<button class="ghost" id="q_saved">المحفوظة</button></div>' +
+      '<div id="q_namerow" class="hidden"><input id="q_name" placeholder="اسم الاستعلام" style="margin-top:10px">' +
+        '<button class="ghost" id="q_dosave" style="margin-top:8px">حفظ</button></div>' +
+    '</div>' +
+    '<div id="q_out"><div class="center pad"><span class="spin"></span></div></div>';
+
+  $('back').onclick = renderHome;
+  $('qx').onclick = function(){ qExport(); };
+  $('q_base').onchange = function(){
+    QSTATE.base = this.value; QSTATE.filters = []; QSTATE.g1 = ''; QSTATE.g2 = '';
+    QSTATE.result = null; renderQuery();
+  };
+  $('q_g1').onchange = function(){ QSTATE.g1 = this.value; };
+  $('q_g2').onchange = function(){ QSTATE.g2 = this.value; };
+  $('q_add').onclick = function(){
+    QSTATE.filters.push({ field: '', op: '=', value: '' });
+    qDrawFilters();
+  };
+  $('q_run').onclick = qRun;
+  $('q_save').onclick = function(){ $('q_namerow').classList.remove('hidden'); $('q_name').focus(); };
+  $('q_dosave').onclick = function(){
+    var name = ($('q_name').value || '').trim();
+    if (!name) { toast('اكتب اسم للاستعلام', true); return; }
+    var list = qSaved();
+    list.unshift({ name: name, base: QSTATE.base, filters: QSTATE.filters, g1: QSTATE.g1, g2: QSTATE.g2, at: new Date().toISOString() });
+    try { localStorage.setItem('pr_queries', JSON.stringify(list.slice(0, 40))); } catch (e) {}
+    $('q_namerow').classList.add('hidden'); $('q_name').value = '';
+    toast('الاستعلام اتحفظ');
+  };
+  $('q_saved').onclick = qSavedPanel;
+
+  qDrawFilters();
+  qLoad().then(function(rows){ QSTATE.cache = rows; qDrawFilters(); qRun(); })
+    .catch(function(){ $('q_out').innerHTML = '<div class="card center muted">مشكلة في قراءة البيانات</div>'; });
+}
+
+function qDrawFilters(){
+  var f = qFields();
+  var h = '';
+  if (!QSTATE.filters.length) h = '<p class="muted" style="margin:0 0 10px">من غير فلتر: النتيجة كل البيانات. أضف فلتر عشان تحدد شريحة.</p>';
+  QSTATE.filters.forEach(function(fl, i){
+    var opts = '<option value="">— اختر حقل —</option>';
+    f.forEach(function(x){ opts += '<option value="' + esc(x.k) + '"' + (x.k === fl.field ? ' selected' : '') + '>' + esc(x.l) + '</option>'; });
+    var ops = QOPS.map(function(o){ return '<option value="' + o.v + '"' + (o.v === fl.op ? ' selected' : '') + '>' + o.l + '</option>'; }).join('');
+    var vals = qValueOpts(fl.field);
+    var listId = 'ql_' + i;
+    var dl = vals.length ? '<datalist id="' + listId + '">' + vals.map(function(v){ return '<option value="' + esc(v) + '">'; }).join('') + '</datalist>' : '';
+    h += '<div class="qrow">' +
+      '<select class="qf" data-i="' + i + '">' + opts + '</select>' +
+      '<select class="qo" data-i="' + i + '">' + ops + '</select>' +
+      '<input class="qv" data-i="' + i + '" value="' + esc(fl.value) + '" placeholder="القيمة"' +
+        (vals.length ? ' list="' + listId + '"' : '') + '>' +
+      '<button class="qx" data-i="' + i + '" title="احذف الفلتر">✕</button>' + dl +
+      '</div>';
+  });
+  var box = $('q_filters');
+  if (!box) return;
+  box.innerHTML = h;
+  Array.prototype.forEach.call(box.querySelectorAll('.qf'), function(el){
+    el.onchange = function(){ var i = +el.getAttribute('data-i'); QSTATE.filters[i].field = el.value; qDrawFilters(); };
+  });
+  Array.prototype.forEach.call(box.querySelectorAll('.qo'), function(el){
+    el.onchange = function(){ var i = +el.getAttribute('data-i'); QSTATE.filters[i].op = el.value; };
+  });
+  Array.prototype.forEach.call(box.querySelectorAll('.qv'), function(el){
+    el.oninput = function(){ var i = +el.getAttribute('data-i'); QSTATE.filters[i].value = el.value; };
+  });
+  Array.prototype.forEach.call(box.querySelectorAll('.qx'), function(el){
+    el.onclick = function(){ var i = +el.getAttribute('data-i'); QSTATE.filters.splice(i, 1); qDrawFilters(); };
+  });
+}
+
+function qRun(){
+  if (!QSTATE.cache) return;
+  var hit = QSTATE.cache.filter(function(r){ return qMatch(r, QSTATE.filters); });
+  var groups = QSTATE.g1 ? qGroup(hit, QSTATE.g1, QSTATE.g2) : null;
+  QSTATE.result = { total: hit.length, all: QSTATE.cache.length, rows: hit, groups: groups, base: QSTATE.base };
+  qOut();
+}
+
+function qFilterText(){
+  if (!QSTATE.filters.length) return 'بدون فلتر';
+  return QSTATE.filters.map(function(fl){
+    var op = QOPS.filter(function(o){ return o.v === (fl.op || '='); })[0];
+    var opTxt = op ? op.l : 'يساوي';
+    if ((fl.op || '=') === 'empty' || fl.op === 'notempty') return qLabel(fl.field) + ' ' + opTxt;
+    return qLabel(fl.field) + ' ' + opTxt + ' «' + fl.value + '»';
+  }).join(' · ');
+}
+
+function qOut(){
+  var r = QSTATE.result;
+  var out = $('q_out');
+  if (!out) return;
+  if (!r) { out.innerHTML = ''; return; }
+  var g1 = QSTATE.g1, g2 = QSTATE.g2;
+  var h = '<div class="card">' +
+    '<div class="stattitle">النتيجة</div>' +
+    '<div class="statbig">' + r.total.toLocaleString('ar-EG') + '</div>' +
+    '<div class="statnote">من إجمالي ' + r.all.toLocaleString('ar-EG') + ' · ' + esc(qFilterText()) +
+      (g1 ? ' · تجميع: ' + esc(qLabel(g1)) + (g2 ? ' × ' + esc(qLabel(g2)) : '') : '') + '</div>' +
+    '</div>';
+
+  if (r.groups && r.groups.length) {
+    var agg = {}, order = [];
+    r.groups.forEach(function(g){ if (agg[g.a] === undefined) { agg[g.a] = 0; order.push(g.a); } agg[g.a] += g.n; });
+    var list = order.map(function(k){ return [k, agg[k]]; })
+      .sort(function(a, b){ return b[1] - a[1] || String(a[0]).localeCompare(String(b[0])); });
+    h += statCard(g1 === 'regYear' || g1 === 'recYear' ? 'العدد لكل سنة' : 'العدد حسب ' + qLabel(g1), null,
+      'أعلى ' + Math.min(12, list.length) + ' من ' + list.length, svgBars(list.slice(0, 12), '#1f6feb'));
+    if (g2) {
+      var cols = [];
+      r.groups.forEach(function(g){ if (cols.indexOf(g.b) === -1) cols.push(g.b); });
+      cols = cols.slice(0, 8);
+      var rows = list.slice(0, 10).map(function(kv){
+        var cells = {};
+        r.groups.forEach(function(g){ if (g.a === kv[0]) cells[g.b] = (cells[g.b] || 0) + g.n; });
+        return { label: kv[0], values: cols.map(function(c){ return cells[c] || 0; }) };
+      });
+      h += statCard('توفيق: ' + qLabel(g1) + ' × ' + qLabel(g2), null, 'أعلى ١٠ من الأول',
+        '', svgTable(rows, [qLabel(g1)].concat(cols)));
+    }
+  }
+
+  var cols2 = r.base === 'patient'
+    ? [['الاسم', 'name'], ['رقم الملف', 'patient_id'], ['السن', 'age'], ['المحافظة', 'governorate'], ['الورم', 'tumor'], ['النوع', 'type'], ['الحالة', 'status_id']]
+    : [['نوع السجل', 'kindLabel'], ['الكود', 'id'], ['التاريخ', 'date'], ['المريض', 'p_name'], ['المحافظة', 'p_gov'], ['ورم المريض', 'p_tumor']];
+  var shown = r.rows.slice(0, 200);
+  h += '<div class="card"><div class="stattitle">القائمة' + (r.rows.length > shown.length ? ' (أول ٢٠٠ من ' + r.rows.length.toLocaleString('ar-EG') + ')' : '') + '</div>' +
+    '<div class="stattable"><table><tr>' + cols2.map(function(c){ return '<th>' + esc(c[0]) + '</th>'; }).join('') + '</tr>' +
+    shown.map(function(row){
+      return '<tr>' + cols2.map(function(c){
+        var v = row[c[1]] === undefined || row[c[1]] === null ? '' : String(row[c[1]]);
+        return '<td>' + (/^[-\w]+$/.test(v) && /[A-Za-z0-9]/.test(v) ? codeSafe(v) : esc(v)) + '</td>';
+      }).join('') + '</tr>';
+    }).join('') + '</table></div></div>';
+  out.innerHTML = h;
+}
+
+function qExport(){
+  var r = QSTATE.result;
+  if (!r) { toast('احسب الاستعلام الأول', true); return; }
+  var baseLbl = r.base === 'patient' ? 'المرضى' : 'السجلات';
+  var sheets = [
+    { name: 'الملخص', rows: [
+      ['البند', 'القيمة'],
+      ['البيانات', baseLbl],
+      ['الفلاتر', qFilterText()],
+      ['التجميع', (QSTATE.g1 ? qLabel(QSTATE.g1) : 'بدون') + (QSTATE.g2 ? ' × ' + qLabel(QSTATE.g2) : '')],
+      ['عدد النتائج', r.total],
+      ['إجمالي البيانات', r.all],
+      ['التاريخ', new Date().toISOString().slice(0, 16).replace('T', ' ')]
+    ] }
+  ];
+  if (r.groups && r.groups.length) {
+    sheets.push({ name: 'المجموعات', rows: [['المجموعة', QSTATE.g2 ? 'التقسيم' : 'عدد', 'العدد']].concat(
+      r.groups.map(function(g){ return QSTATE.g2 ? [g.a, g.b, g.n] : [g.a, g.n]; })) });
+  }
+  var cols2 = r.base === 'patient'
+    ? [['الاسم', 'name'], ['رقم الملف', 'patient_id'], ['الرقم المختصر', 'short_no'], ['السن', 'age'],
+       ['المحافظة', 'governorate'], ['الجنسية', 'nationality'], ['الورم', 'tumor'], ['النوع', 'type'],
+       ['تصنيف المرض', 'disease_id'], ['الحالة', 'status_id'], ['عدد السجلات', 'recCount']]
+    : [['نوع السجل', 'kindLabel'], ['الكود', 'id'], ['التاريخ', 'date'], ['اسم المريض', 'p_name'],
+       ['محافظة المريض', 'p_gov'], ['ورم المريض', 'p_tumor'], ['نوع المريض', 'p_type'], ['حالة المريض', 'p_status']];
+  sheets.push({ name: 'القائمة', rows: [cols2.map(function(c){ return c[0]; })].concat(
+    r.rows.slice(0, 5000).map(function(row){
+      return cols2.map(function(c){
+        var f = qField(c[1]);
+        return f ? qVal(f, row) : (row[c[1]] === undefined || row[c[1]] === null ? '' : row[c[1]]);
+      });
+    })) });
+  downloadBlob(buildXlsx(sheets), 'استعلام-سجل-المرضى-' + new Date().toISOString().slice(0, 10) + '.xlsx');
+  toast('تم تصدير نتيجة الاستعلام');
+}
+
+function qSaved(){
+  try { return JSON.parse(localStorage.getItem('pr_queries') || '[]'); } catch (e) { return []; }
+}
+
+function qSavedPanel(){
+  var list = qSaved();
+  var h = '<div class="card"><div class="stattitle">الاستعلامات المحفوظة</div>';
+  if (!list.length) h += '<p class="muted">لسه مفيش استعلامات محفوظة. اعمل استعلام واضغط «حفظ الاستعلام».</p>';
+  list.forEach(function(q, i){
+    h += '<div class="qrow" style="align-items:center">' +
+      '<span style="flex:1 1 auto;font-size:14px">' + esc(q.name) + '<br><span class="muted" style="font-size:12px">' +
+        esc((q.base === 'patient' ? 'المرضى' : 'السجلات') + ' · ' + (q.filters && q.filters.length ? q.filters.length + ' فلتر' : 'بدون فلتر') +
+            (q.g1 ? ' · ' + qLabel(q.g1) : '')) + '</span></span>' +
+      '<button class="ghost qload" data-i="' + i + '" style="margin:0;flex:0 0 80px">فتح</button>' +
+      '<button class="ghost qdel" data-i="' + i + '" style="margin:0;flex:0 0 60px">حذف</button>' +
+      '</div>';
+  });
+  h += '</div>';
+  var out = $('q_out');
+  out.innerHTML = h + out.innerHTML;
+  Array.prototype.forEach.call(out.querySelectorAll('.qload'), function(el){
+    el.onclick = function(){
+      var q = qSaved()[+el.getAttribute('data-i')];
+      if (!q) return;
+      QSTATE.base = q.base || 'patient'; QSTATE.filters = q.filters || [];
+      QSTATE.g1 = q.g1 || ''; QSTATE.g2 = q.g2 || ''; QSTATE.result = null;
+      renderQuery();
+    };
+  });
+  Array.prototype.forEach.call(out.querySelectorAll('.qdel'), function(el){
+    el.onclick = function(){
+      var i = +el.getAttribute('data-i');
+      var list2 = qSaved(); list2.splice(i, 1);
+      try { localStorage.setItem('pr_queries', JSON.stringify(list2)); } catch (e) {}
+      qSavedPanel();
+    };
+  });
 }
 
 /* --------------------------------------------------------------- helpers */
