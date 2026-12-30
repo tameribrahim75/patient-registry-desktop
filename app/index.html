@@ -134,7 +134,9 @@
   .colchart .colbar{border:1px solid #374151 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .stattable table{min-width:0 !important}
   .brandfooter{padding-top:10px !important}
+  .printonly{display:block !important}
 }
+.printonly{display:none}
 </style>
 </head>
 <body>
@@ -155,7 +157,8 @@ var ICON = {
 
 /* ------------------------------------------------------------------ utils */
 var TOKEN_KEY = 'pr_token';
-var STATE = { token: localStorage.getItem(TOKEN_KEY) || '', codes: {}, nationalities: [], counts: {}, next: {}, screen: 'home', patient: null, back: null };
+var STATE = { token: localStorage.getItem(TOKEN_KEY) || '',
+  role: localStorage.getItem('pr_role') || '', user: localStorage.getItem('pr_user') || '', codes: {}, nationalities: [], counts: {}, next: {}, screen: 'home', patient: null, back: null };
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
@@ -179,7 +182,7 @@ function call(action, payload){
     return res.data;
   }, function(){ return Promise.reject({ code: 'NET', message: 'مشكلة في الاتصال، جرب تاني' }); });
 }
-var BUILD = 'إصدار 1.2.4 - دليل الاستخدام - 30 ديسمبر 2026';
+var BUILD = 'إصدار 1.3.0 - أدوار ومستخدمين وحذف ناعم وطباعة - 30 ديسمبر 2026';
 function normAr(s){
   return String(s == null ? '' : s).replace(/[\u064B-\u0652\u0670\u0640]/g, '')
     .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
@@ -228,7 +231,10 @@ function syncQueue(){
   }, function(e){ SYNCING = false; throw e; });
 }
 /* save that survives a dead connection */
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
 function saveOrQueue(action, payload, onOk){
+  payload = payload || {};
+  if (!payload.requestId) payload.requestId = uid();   // same id on retry: the server saves once
   return call(action, payload).then(onOk, function(err){
     if (err && err.code === 'NET') {
       enqueue(action, payload);
@@ -444,7 +450,7 @@ function opts(list, selected, blank){
 }
 function natCode(tabCode){ return '-N' + String(tabCode || '').replace(/^-?N?/, ''); }
 function natOpts(selected){
-  var h = '';
+  var h = '<option value=""' + (selected ? '' : ' selected') + '>— بدون —</option>';
   STATE.nationalities.forEach(function(n){
     var v = natCode(n.code);
     h += '<option value="' + esc(v) + '"' + (v === selected ? ' selected' : '') + '>' + esc(n.country) + '</option>';
@@ -470,6 +476,19 @@ function govOpts(selected){
 }
 
 /* ------------------------------------------------------------------ gate */
+var ROLE_RANK = { administrator: 5, editor: 4, author: 3, contributor: 2, subscriber: 1 };
+function myRole(){ return STATE.role || 'administrator'; }
+function roleAtLeast(r){ return (ROLE_RANK[myRole()] || 5) >= (ROLE_RANK[r] || 99); }
+function roleName(r){
+  return ({ administrator: 'مدير', editor: 'محرر', author: 'كاتب', contributor: 'مساهم', subscriber: 'قراءة فقط' })[r] || r;
+}
+function setSession(d){
+  if (d && d.token) { STATE.token = d.token; localStorage.setItem(TOKEN_KEY, d.token); }
+  if (d && d.role) { STATE.role = d.role; localStorage.setItem('pr_role', d.role); }
+  if (d && d.user) { STATE.user = d.user; localStorage.setItem('pr_user', d.user); }
+}
+function printScreen(){ setTimeout(function(){ window.print(); }, 60); }
+
 function renderGate(msg){
   $('app').innerHTML =
     '<div style="height:12vh"></div>' +
@@ -488,7 +507,7 @@ function renderGate(msg){
     if (!c) return;
     $('go').disabled = true; $('go').textContent = '...';
     call('login', { code: c }).then(function(d){
-      STATE.token = d.token; localStorage.setItem(TOKEN_KEY, d.token); boot();
+      setSession(d); boot();
     }).catch(function(e){
       $('go').disabled = false; $('go').textContent = 'دخول';
       $('gateErr').textContent = e.message || 'الكود غلط';
@@ -665,6 +684,8 @@ function openLocal(id){
 function renderPatient(){
   var p = STATE.patient, r = STATE.records || {surgery:[],pathology:[],chemo:[],mdt:[]};
   var h = '<div class="hdr"><button class="link" id="back">‹ رجوع</button>' +
+    '<button class="link" id="pprint" title="طباعة أو حفظ PDF">🖨</button>' +
+    (roleAtLeast('administrator') ? '<button class="link" id="pdel" title="حذف المريض">🗑</button>' : '') +
     '<button class="link" id="edit">تعديل</button></div>' +
     '<div class="card"><div class="ttl" style="font-size:20px;font-weight:700">' + esc(p.name) + '</div>' +
     '<div class="muted" style="direction:ltr;unicode-bidi:plaintext;text-align:right;margin-bottom:10px">' +
@@ -683,6 +704,7 @@ function renderPatient(){
       '<button data-k="chemo">' + ICON.chemo + 'كيماوي</button>' +
       '<button data-k="mdt">' + ICON.mdt + 'MDT</button>' +
     '</div>' +
+    timelineCard(p, r) +
     section('العمليات', r.surgery, 'surgery') +
     section('الباثولوجي', r.pathology, 'pathology') +
     section('الكيماوي', r.chemo, 'chemo') +
@@ -691,6 +713,20 @@ function renderPatient(){
   $('app').innerHTML = h;
   $('back').onclick = renderHome;
   $('edit').onclick = function(){ renderPatientForm(p); };
+  if ($('pprint')) $('pprint').onclick = printScreen;
+  if ($('pdel')) $('pdel').onclick = function(){
+    var n = (r.surgery||[]).length + (r.pathology||[]).length + (r.chemo||[]).length + (r.mdt||[]).length;
+    var msg = 'حذف المريض من السجل؟\n\n' + p.name + '\nرقم الملف: ' + p.patient_id + '\nعدد السجلات: ' + n +
+      '\n\nهو وسجلاته هيتنقلوا لـ «المحذوفون» وتقدر ترجعهم.';
+    if (!confirm(msg)) return;
+    call('deletePatient', { patient_id: p.patient_id, requestId: uid() }).then(function(d){
+      if (!d || !d.saved) { toast((d && d.errors && d.errors.patient_id) || 'مش قادر أحذف', true); return; }
+      toast('اتنقل للمحذوفين · ' + ltr(d.patient_id));
+      STATE.patient = null;
+      renderHome();
+      syncAll().catch(function(){});
+    }).catch(handle);
+  };
   Array.prototype.forEach.call($('app').querySelectorAll('.tabs button'), function(b){
     b.onclick = function(){ renderRecordForm(b.getAttribute('data-k'), null); };
   });
@@ -730,7 +766,7 @@ function natName(code){
 function renderPatientForm(p){
   var isNew = !p;
   var n = STATE.next || {};
-  var v = p || { nationality_id: '-N01', tumor: '-Tum00000', type: '-Type00000', disease_id: '-BM', status_id: '-111',
+  var v = p || { nationality_id: '', tumor: '', type: '', disease_id: '', status_id: '',
                  patient_id: n.patient_id || '', short_no: n.short_no || '' };
   $('app').innerHTML =
     '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">' + (isNew ? 'مريض جديد' : 'تعديل بيانات') + '</div><span style="width:52px"></span></div>' +
@@ -743,9 +779,9 @@ function renderPatientForm(p){
       field('type', 'النوع (Type)', '<select id="f_type">' + opts('type', v.type, '— بدون —') + '</select>') +
       field('disease_id', 'تصنيف المرض (Disease)', '<select id="f_disease_id">' + opts('disease', v.disease_id, '— بدون —') + '</select>') +
       field('status_id', 'الحالة (Status)', '<select id="f_status_id">' + opts('status', v.status_id, '— بدون —') + '</select>') +
-      field('patient_id', 'رقم الملف', '<input id="f_patient_id" dir="ltr" value="' + esc(v.patient_id) + '">') +
-      field('short_no', 'الرقم المختصر', '<input id="f_short_no" dir="ltr" value="' + esc(v.short_no) + '">') +
-      '<p class="muted">الرقمين بيتولدوا تلقائي — سيبهم زي ما هما إلا لو عندك رقم جاهز.</p>' +
+      field('patient_id', 'رقم الملف', '<input id="f_patient_id" dir="ltr" value="' + esc(v.patient_id) + '"' + (isNew ? '' : ' readonly') + '>') +
+      field('short_no', 'الرقم المختصر', '<input id="f_short_no" dir="ltr" value="' + esc(v.short_no) + '"' + (isNew ? '' : ' readonly') + '>') +
+      '<p class="muted">الرقمين بيتولدوا تلقائي — وبعد أول حفظ مش بيتغيروا. لو عندك رقم جاهز اكتبه قبل أول حفظ.</p>' +
     '</div>' +
     '<div class="bar"><div class="wrap"><button id="save">حفظ</button></div></div>';
 
@@ -757,6 +793,19 @@ function renderPatientForm(p){
     });
     clearErrors();
     $('save').disabled = true;
+    if (isNew) {
+      var q = normAr(data.name);
+      if (q.length >= 4) {
+        var hits = cachedIndex().filter(function(r){
+          var nm = normAr(r[0] || '');
+          return nm && (nm === q || nm.indexOf(q) === 0 || q.indexOf(nm) === 0);
+        }).slice(0, 3);
+        if (hits.length) {
+          var lines = hits.map(function(r){ return '• ' + r[0] + ' — ' + r[2] + ' · ' + (r[3] || ''); }).join('\n');
+          if (!confirm('فيه اسم قريب من ده:\n\n' + lines + '\n\nتحفظ برضه كسجل جديد؟')) { $('save').disabled = false; return; }
+        }
+      }
+    }
     var payload = { patient: data };
     if (!isNew && STATE.patient) payload.original_id = STATE.patient.patient_id;
     saveOrQueue('savePatient', payload, function(d){
@@ -781,7 +830,7 @@ function renderRecordForm(kind, editing){
   var body = '';
   var e0 = editing || {};
   if (kind === 'surgery') {
-    body = field('date', 'التاريخ', '<input id="f_date" type="date" value="' + esc(e0.date || today()) + '">') +
+    body = field('date', 'التاريخ', '<input id="f_date" type="date" value="' + esc(e0.date || '') + '">') +
            field('notes', 'ملاحظات', '<input id="f_notes" value="' + esc(e0.notes || '') + '" placeholder="اختياري">');
   } else if (kind === 'pathology') {
     body = field('tumor', 'نوع الورم', '<select id="f_tumor">' + opts('tumor', e0.tumor || p.tumor, 'اختر') + '</select>') +
@@ -790,10 +839,10 @@ function renderRecordForm(kind, editing){
            field('seq', 'الرقم الفرعي', '<input id="f_seq" type="tel" inputmode="numeric" value="' + esc(e0.seq || '1') + '">') +
            field('notes', 'ملاحظات', '<input id="f_notes" value="' + esc(e0.notes || '') + '" placeholder="اختياري">');
   } else if (kind === 'chemo') {
-    body = field('date', 'التاريخ', '<input id="f_date" type="date" value="' + esc(e0.date || today()) + '">') +
+    body = field('date', 'التاريخ', '<input id="f_date" type="date" value="' + esc(e0.date || '') + '">') +
            field('seq', 'رقم الجلسة / الدورة', '<input id="f_seq" type="tel" inputmode="numeric" value="' + esc(e0.seq || '1') + '">');
   } else {
-    body = field('date', 'تاريخ الجلسة', '<input id="f_date" type="date" value="' + esc(e0.date || today()) + '">') +
+    body = field('date', 'تاريخ الجلسة', '<input id="f_date" type="date" value="' + esc(e0.date || '') + '">') +
            field('seq', 'رقم جلسة MDT', '<input id="f_seq" type="tel" inputmode="numeric" value="' + esc(e0.seq || '1') + '">');
   }
   $('app').innerHTML =
@@ -805,9 +854,13 @@ function renderRecordForm(kind, editing){
             kind === 'chemo' ? (ids.chemo + '/1') : (ids.mdt + '/S/1'))) + '"></div>' +
       body +
     '</div>' +
-    '<div class="bar"><div class="wrap"><button id="save">حفظ</button></div></div>';
+    '<div class="bar"><div class="wrap">' + (editing ? '' :
+      '<button class="ghost" id="save2" style="margin-bottom:8px">حفظ وإضافة سجل آخر</button>') +
+      '<button id="save">حفظ</button></div></div>';
 
   $('back').onclick = renderPatient;
+  var again = false;
+  if ($('save2')) $('save2').onclick = function(){ again = true; $('save').click(); };
   $('save').onclick = function(){
     var data = { kind: kind, patient_id: p.patient_id, data: {} };
     ['date','tumor','type','lab','seq','notes'].forEach(function(k){
@@ -821,6 +874,7 @@ function renderRecordForm(kind, editing){
       if (!d.saved) { $('save').disabled = false; showErrors(d.errors); return; }
       STATE.next = d.next || STATE.next;
       toast('تم الحفظ · ' + ltr(d.id));
+      if (again) { renderRecordForm(kind, null); return; }
       openPatient(p.patient_id);
     }).catch(function(e){ $('save').disabled = false; handle(e); });
   };
@@ -1458,8 +1512,20 @@ function renderSettings(){
       '<p class="muted" id="xlstatus" style="margin:10px 0 0"></p>' +
       '<div id="xlpreview"></div>' +
     '</div>' +
+    (roleAtLeast('editor') ? '<div class="card">' +
+      '<h2 style="margin-top:0">المراجعة والحذف</h2>' +
+      '<p class="muted">الدور بتاعك: ' + esc(roleName(myRole())) + (STATE.user ? ' · ' + esc(STATE.user) : '') + '</p>' +
+      '<button class="ghost" id="pending">بانتظار المراجعة</button>' +
+      '<button class="ghost" id="missing" style="margin-top:10px">البيانات الناقصة</button>' +
+      (roleAtLeast('administrator') ? '<button class="ghost" id="users" style="margin-top:10px">المستخدمون</button>' +
+        '<button class="ghost" id="trash" style="margin-top:10px">المحذوفون</button>' : '') +
+      '</div>' : '') +
     '<div class="card center"><button class="ghost" id="out">خروج</button></div>';
   $('back').onclick = renderHome;
+  if ($('pending')) $('pending').onclick = renderPending;
+  if ($('missing')) $('missing').onclick = renderMissing;
+  if ($('users')) $('users').onclick = renderUsers;
+  if ($('trash')) $('trash').onclick = renderDeleted;
   dbInfo();
   $('xl2').onclick = function(){ exportExcel($('xl2')); };
   $('xlin').onclick = function(){ $('xlfile').click(); };
@@ -1674,6 +1740,8 @@ function qValueOpts(fieldKey){
 function renderQuery(){
   $('app').innerHTML =
     '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">استعلام حر</div>' +
+    '<button class="link" id="qprint" title="طباعة أو حفظ PDF">🖨</button>' +
+    (roleAtLeast('editor') ? '<button class="link" id="qdeid" title="تصدير منزوع الهوية">🔒</button>' : '') +
     '<button class="link" id="qx" title="تصدير النتيجة">⤓</button></div>' +
     '<div class="card">' +
       field('q_base', 'البيانات', '<select id="q_base">' +
@@ -1690,10 +1758,25 @@ function renderQuery(){
       '<div id="q_namerow" class="hidden"><input id="q_name" placeholder="اسم الاستعلام" style="margin-top:10px">' +
         '<button class="ghost" id="q_dosave" style="margin-top:8px">حفظ</button></div>' +
     '</div>' +
+    '<div id="q_printhead" class="printonly"></div>' +
     '<div id="q_out"><div class="center pad"><span class="spin"></span></div></div>';
 
   $('back').onclick = renderHome;
   $('qx').onclick = function(){ qExport(); };
+  if ($('qdeid')) $('qdeid').onclick = exportDeid;
+  $('qprint').onclick = function(){
+    var h = $('q_printhead');
+    if (h) {
+      var n = (QSTATE.result && (QSTATE.result.total != null ? QSTATE.result.total : (QSTATE.result.rows || []).length)) || 0;
+      var parts = (QSTATE.filters || []).map(function(f){
+        var fl = qField(f.k); return (fl ? fl.label : f.k) + ' ' + (f.op || '') + ' ' + (f.v || '');
+      });
+      h.innerHTML = '<h2>سجل المرضى — بيان استعلام</h2>' +
+        '<p>' + esc(parts.length ? parts.join(' · ') : 'بدون فلاتر') + '</p>' +
+        '<p>العدد: ' + esc(n) + ' · ' + esc(new Date().toLocaleString('ar-EG')) + '</p>';
+    }
+    printScreen();
+  };
   $('q_base').onchange = function(){
     QSTATE.base = this.value; QSTATE.filters = []; QSTATE.g1 = ''; QSTATE.g2 = '';
     QSTATE.result = null; renderQuery();
@@ -1787,7 +1870,23 @@ function qOut(){
     '<div class="statbig">' + r.total.toLocaleString('ar-EG') + '</div>' +
     '<div class="statnote">من إجمالي ' + r.all.toLocaleString('ar-EG') + ' · ' + esc(qFilterText()) +
       (g1 ? ' · تجميع: ' + esc(qLabel(g1)) + (g2 ? ' × ' + esc(qLabel(g2)) : '') : '') + '</div>' +
+    (roleAtLeast('administrator') && r.total ? '<button class="ghost" id="q_del" style="margin-top:10px">حذف المجموعة (نقل للمحذوفين)</button>' : '') +
     '</div>';
+
+  if ($('q_del')) $('q_del').onclick = function(){
+    var ids = [], names = [];
+    (r.rows || []).forEach(function(row){
+      var pid = (QSTATE.base === 'patient') ? row.patient_id : (row.patient_id || row.patient || '');
+      if (pid && ids.indexOf(pid) === -1) { ids.push(pid); if (names.length < 5) names.push((row.name || '') + ' — ' + pid); }
+    });
+    if (!ids.length) { toast('مفيش مرضى في النتيجة', true); return; }
+    if (!confirm('هتنقل ' + ids.length + ' مريض وسجلاتهم لـ «المحذوفون»:\n\n' + names.join('\n') +
+                 (ids.length > names.length ? '\n…' : '') + '\n\nتقدر ترجعهم من ⚙︎ ← المحذوفون. تحذف؟')) return;
+    call('deleteGroup', { ids: ids }).then(function(d){
+      toast('اتنقلوا: ' + (d && d.deleted || 0) + ' مريض');
+      QSTATE.result = null; qOut(); syncAll().catch(function(){});
+    }).catch(handle);
+  };
 
   if (r.groups && r.groups.length) {
     var agg = {}, order = [];
@@ -1861,6 +1960,50 @@ function qExport(){
   toast('تم تصدير نتيجة الاستعلام');
 }
 
+
+/* ---- de-identified export (Editor and above) ----------------------------- */
+function researchCode(pid){
+  var h = 5381, str = String(pid || '');
+  for (var i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return 'R-' + ('00000' + (h % 100000)).slice(-5);
+}
+function exportDeid(){
+  var r = QSTATE.result;
+  if (!r) { toast('احسب الاستعلام الأول', true); return; }
+  var rows = (r.rows || []);
+  var out = [];
+  var cols = ['كود البحث', 'السن', 'الجنسية', 'المحافظة', 'نوع الورم', 'النوع', 'تصنيف المرض', 'الحالة', 'السجل', 'التاريخ'];
+  rows.slice(0, 5000).forEach(function(row){
+    var isPat = r.base === 'patient';
+    var pid = isPat ? row.patient_id : (row.patient_id || row.p_id || '');
+    var code = researchCode(pid || (row.name || '') + (row.age || ''));
+    out.push([
+      code,
+      isPat ? row.age : (row.p_age || row.age || ''),
+      isPat ? natName(row.nationality_id) : '',
+      isPat ? (row.governorate || '') : (row.p_gov || ''),
+      isPat ? (row.tumor || '') : (row.p_tumor || ''),
+      isPat ? (row.type || '') : (row.p_type || ''),
+      isPat ? (row.disease_id || '') : '',
+      isPat ? (row.status_id || '') : (row.p_status || ''),
+      isPat ? '' : (row.kind || row.tab || ''),
+      isPat ? (row.registered_on || '') : (row.date || '')
+    ]);
+  });
+  var sheets = [
+    { name: 'منزوع الهوية', rows: [
+      ['سجل المرضى — نسخة بحثية منزوعة الهوية'],
+      ['المرجع', 'بدون اسم وبدون رقم ملف؛ كل مريض له كود بحث ثابت'],
+      ['الفلاتر', qFilterText()],
+      ['عدد الصفوف', out.length],
+      ['التاريخ', new Date().toISOString().slice(0, 10)]
+    ] },
+    { name: 'البيانات', rows: [cols].concat(out) }
+  ];
+  downloadBlob(buildXlsx(sheets), 'registry-deidentified-' + new Date().toISOString().slice(0, 10) + '.xlsx');
+  toast('تم تصدير نسخة منزوعة الهوية · ' + out.length + ' صف');
+}
+
 function qSaved(){
   try { return JSON.parse(localStorage.getItem('pr_queries') || '[]'); } catch (e) { return []; }
 }
@@ -1908,6 +2051,33 @@ var GUIDE = [
     'تسجيل بيانات المرضى والسجلات في نفس تبويبات الملف الأصلي: «new code» للمرضى، و«Surgery» و«Pathology» و«chemotherapy» و«MDT» للسجلات، و«sum.» للحالات اللي بدون رقم ملف.',
     'البيانات كلها في Google Sheet واحد. الويب والويندوز والماك بيقرأوا ويكتبوا فيه، وكود الدخول واحد.',
     'كل جهاز بيحتفظ بنسخة على نفسه، فالتطبيق بيفتح ويبحث ويحسب الإحصائيات بدون نت.'
+  ]},
+  { t: 'الأدوار والصلاحيات', b: [
+    'خمسة أدوار: مدير (Administrator) بيعمل كل حاجة ومعاه شاشة المستخدمين والحذف والاسترجاع، ومحرر (Editor) بيراجع ويعدل كل السجلات ويصدّر نسخة منزوعة الهوية، وكاتب (Author) بيضيف ويعدل سجلاته هو بس، ومساهم (Contributor) إدخالاته بتستنى اعتماد المحرر أو المدير، وقراءة فقط (Subscriber) بيشوف ويطلع إحصائيات.',
+    'الصلاحيات متطبقة على السيرفر مش مخفية في الشاشة بس: أي عملية مش مسموحة للدور بترجع برسالة «الدور بتاعك مش مسموح له بالعملية دي».',
+    'المدير بيضيف المستخدمين من ⚙︎ ← «المستخدمون»: اسم + دور، والتطبيق بيطلع كود من ٦ أرقام — الكود بيظهر مرة واحدة وقت الإنشاء، فابعته لصاحبه فورًا.',
+    'من نفس الشاشة: إيقاف/تفعيل مستخدم، أو توليد كود جديد لو الكود اتنسي.',
+    'كود الدخول القديم بيفضل شغال بصف مدير لحد ما تضيف أول مستخدم، فمفيش لحظة يقفل عليك.',
+    'إدخالات المساهم بتظهر في ⚙︎ ← «بانتظار المراجعة» لحد ما تعتمدها أو ترفضها.'
+  ]},
+  { t: 'الحذف والاسترجاع', b: [
+    'حذف مريض: من شاشة المريض زر 🗑 (للمدير) — بيظهر تأكيد فيه الاسم ورقم الملف وعدد السجلات، وبعد التأكيد المريض وسجلاته بيتنقلوا لتبويب «_deleted» مع وقت الحذف ومين حذف ونسخة كاملة من كل صف. مفيش مسح نهائي.',
+    'الاسترجاع: ⚙︎ ← «المحذوفون» ← «استرجاع»، والمريض وسجلاته بيرجعوا لتبويباتهم زي ما كانوا.',
+    'حذف مجموعة: من الاستعلام الحر — نزّل النتيجة بالأسماء والعدد، راجعها، وبعدها احذفهم كلهم بنفس الطريقة (حذف ناعم + استرجاع جماعي).',
+    'كل عملية حذف أو استرجاع بتتسجل في «_log» بالتاريخ والوقت والمستخدم.'
+  ]},
+  { t: 'الطباعة وحفظ PDF', b: [
+    'شاشة الإحصائيات: زر 🖨 بيطبع الشاشة على A4 (كروت وجداول ورسوم)، ومن حوار الطباعة تختار «حفظ كـ PDF».',
+    'ملف المريض: زر 🖨 في شاشة المريض بيطبع بياناته وكل سجلاته مرتبة.',
+    'نتيجة الاستعلام الحر: زر 🖨 بيطبع بيان فيه الفلاتر المستخدمة والعدد والتاريخ والقائمة.',
+    'الأزرار والأشرطة مش بتظهر في الطباعة، والكروت ما بتتقسمش على صفحتين.',
+    'على المتصفح مفيش PDF من غير حوار الطباعة — ده قيد المتصفح نفسه، وبتختار «حفظ كـ PDF» من الحوار.'
+  ]},
+  { t: 'حقول التدقيق والتواريخ', b: [
+    'التطبيق بيسجل تلقائيًا: تاريخ التسجيل، تاريخ ووقت الإضافة، تاريخ ووقت آخر تعديل، ومين أضاف — ودي حقول للقراءة فقط مش بتتعدل من أي نموذج.',
+    'التواريخ الفاضية بتفضل فاضية: تاريخ العملية أو الجلسة لو سيبته فاضي مش بيتحول لتاريخ النهارده.',
+    'نفس الكلام على الجنسية ونوع الورم والنوع وتصنيف المرض والحالة: مفيش قيمة افتراضية بتتكتب من غير ما تختارها.',
+    'رقم الملف والرقم المختصر بيتولدوا تلقائي عند أول حفظ، وبعد كده مش بيتغيروا — لو محتاج رقم مخصص اكتبه قبل أول حفظ.'
   ]},
   { t: 'الدخول والجلسة', b: [
     'أول فتح بيطلب كود الدخول. الجلسة ٦ ساعات، وبعدها بيطلبه تاني.',
@@ -1973,6 +2143,162 @@ var GUIDE = [
     'التطبيق دلوقتي بيسجل كل عملية في تبويب «_log» (الوقت + نوع العملية + التبويب + الكود)، وده الأساس اللي أي متابعة أو مراجعة تتبني عليه.'
   ]}
 ];
+
+
+
+
+/* ---- timeline for one patient ------------------------------------------- */
+function timelineCard(p, r){
+  var names = { surgery: 'عملية جراحية', pathology: 'باثولوجي', chemo: 'كيماوي', mdt: 'MDT' };
+  var ev = [];
+  ['surgery','pathology','chemo','mdt'].forEach(function(k){
+    (r[k] || []).forEach(function(it){
+      ev.push({ date: it.date || '', kind: names[k], id: it.id || '', notes: it.notes || '' });
+    });
+  });
+  ev.sort(function(a, b){ return String(a.date).localeCompare(String(b.date)); });
+  if (!ev.length) return '';
+  var h = '<div class="card"><div class="stattitle">الخط الزمني</div>';
+  ev.forEach(function(e){
+    h += '<div class="rec"><span class="id" dir="ltr">' + esc(e.date || 'بدون تاريخ') + '</span>' +
+      '<span class="muted">' + esc(e.kind) + ' · ' + esc(e.id) + (e.notes ? ' · ' + esc(e.notes) : '') + '</span></div>';
+  });
+  return h + '</div>';
+}
+
+/* ---- missing-data report (data quality) --------------------------------- */
+function renderMissing(){
+  $('app').innerHTML = '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">البيانات الناقصة</div>' +
+    '<button class="link" id="mprint" title="طباعة">🖨</button></div>' +
+    '<div id="mbody"><div class="center pad"><span class="spin"></span></div></div>';
+  $('back').onclick = renderSettings;
+  if ($('mprint')) $('mprint').onclick = printScreen;
+  call('dump', { tab: 'new code' }).then(function(d){
+    var rows = (d && d.rows) || [];
+    var fields = [
+      ['age', 'السن'], ['governorate', 'المحافظة'], ['tumor', 'نوع الورم'],
+      ['type', 'النوع'], ['disease_id', 'تصنيف المرض'], ['status_id', 'الحالة']
+    ];
+    var counts = fields.map(function(f){
+      var miss = rows.filter(function(r){ return !String(r[f[0]] == null ? '' : r[f[0]]).trim(); }).length;
+      return { key: f[0], label: f[1], miss: miss, total: rows.length };
+    });
+    var h = '<div class="card"><div class="stattitle">نسبة التغطية</div><table class="stattable"><tr><th>الحقل</th><th>ناقص</th><th>من</th></tr>' +
+      counts.map(function(c){ return '<tr><td>' + esc(c.label) + '</td><td>' + c.miss.toLocaleString('ar-EG') + '</td><td>' + c.total.toLocaleString('ar-EG') + '</td></tr>'; }).join('') +
+      '</table></div>';
+    var bad = rows.filter(function(r){
+      return fields.some(function(f){ return !String(r[f[0]] == null ? '' : r[f[0]]).trim(); });
+    });
+    h += '<div class="card"><div class="stattitle">مرضى ناقصين (' + bad.length.toLocaleString('ar-EG') + ')</div>' +
+      (bad.length ? bad.slice(0, 200).map(function(r){
+        var miss = fields.filter(function(f){ return !String(r[f[0]] == null ? '' : r[f[0]]).trim(); }).map(function(f){ return f[1]; });
+        return '<div class="rec"><span class="id" dir="ltr">' + esc(r.patient_id) + '</span>' +
+          '<span class="muted">' + esc(r.name || '') + ' · ناقص: ' + esc(miss.join(' · ')) + '</span></div>';
+      }).join('') : '<p class="muted">كل الحقول مكتملة.</p>') +
+      (bad.length > 200 ? '<p class="muted">بيظهر أول ٢٠٠ — استخدم تصدير إكسل للباقي.</p>' : '') + '</div>';
+    $('mbody').innerHTML = h;
+  }).catch(handle);
+}
+
+/* ---- users, pending queue, deleted -------------------------------------- */
+
+function renderUsers(){
+  $('app').innerHTML = '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">المستخدمون</div><span style="width:52px"></span></div>' +
+    '<div class="card"><h2 style="margin-top:0">إضافة مستخدم</h2>' +
+      field('uname', 'الاسم', '<input id="f_uname" placeholder="مثال: د. سارة">') +
+      field('urole', 'الدور', '<select id="f_urole">' +
+        '<option value="editor">محرر — يراجع ويعدل كل السجلات ويصدّر منزوع الهوية</option>' +
+        '<option value="author">كاتب — يضيف ويعدل سجلاته هو</option>' +
+        '<option value="contributor">مساهم — يضيف وبيتحفظ بعد الاعتماد</option>' +
+        '<option value="subscriber">قراءة فقط — يشوف ويطلع إحصائيات</option>' +
+        '<option value="administrator">مدير — كل حاجة</option></select>') +
+      '<button id="uadd">إضافة</button>' +
+      '<p class="muted" id="ucode" style="margin:10px 0 0"></p></div>' +
+    '<div class="card"><h2 style="margin-top:0">القائمة</h2><div id="ulist"><span class="spin"></span></div></div>';
+  $('back').onclick = renderSettings;
+  $('uadd').onclick = function(){
+    var name = ($('f_uname').value || '').trim(), role = $('f_urole').value;
+    if (name.length < 2) { toast('اكتب الاسم', true); return; }
+    call('addUser', { name: name, role: role }).then(function(d){
+      if (!d || !d.saved) { toast((d && d.errors && (d.errors.name || d.errors.role)) || 'مش قادر أضيف', true); return; }
+      $('ucode').innerHTML = 'كود <b>' + esc(d.name) + '</b>: <b dir="ltr" style="font-size:18px">' + esc(d.code) + '</b> — ابعتهوله، مش هيظهر تاني.';
+      $('f_uname').value = '';
+      loadUsers();
+    }).catch(handle);
+  };
+  loadUsers();
+}
+function loadUsers(){
+  call('listUsers', {}).then(function(d){
+    var box = $('ulist'); if (!box) return;
+    var rows = (d && d.users) || [];
+    if (!rows.length) { box.innerHTML = '<p class="muted">مفيش مستخدمين غيرك. كود الدخول الحالي شغال كمدير.</p>'; return; }
+    box.innerHTML = rows.map(function(u){
+      return '<div class="rec"><div><b>' + esc(u.name) + '</b> · ' + esc(roleName(u.role)) +
+        (u.active ? '' : ' · موقوف') + '</div>' +
+        '<div class="row" style="margin-top:8px">' +
+        '<button class="link" data-u="' + esc(u.name) + '" data-a="' + (u.active ? '0' : '1') + '" class="tog">' + (u.active ? 'إيقاف' : 'تفعيل') + '</button>' +
+        '<button class="link" data-u="' + esc(u.name) + '" data-r="1">كود جديد</button></div></div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('button[data-u]'), function(b){
+      b.onclick = function(){
+        var name = b.getAttribute('data-u');
+        if (b.getAttribute('data-r')) {
+          call('regenUserCode', { name: name }).then(function(r){ toast('كود ' + esc(r.name) + ': ' + esc(r.code)); }).catch(handle);
+          return;
+        }
+        call('setUserActive', { name: name, active: b.getAttribute('data-a') === '1' }).then(loadUsers).catch(handle);
+      };
+    });
+  }).catch(handle);
+}
+
+function renderPending(){
+  $('app').innerHTML = '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">بانتظار المراجعة</div><span style="width:52px"></span></div>' +
+    '<div class="card"><div id="plist"><span class="spin"></span></div></div>';
+  $('back').onclick = renderSettings;
+  call('pendingList', {}).then(function(d){
+    var box = $('plist'); if (!box) return;
+    var pending = (d && d.entries) || [];
+    if (!pending.length) { box.innerHTML = '<p class="muted">مفيش حاجة مستنية مراجعة.</p>'; return; }
+    box.innerHTML = pending.map(function(r, i){
+      return '<div class="rec"><div><b>' + esc(r.name || r.id) + '</b> · ' + esc(r.tab) + (r.by ? ' · ' + esc(r.by) : '') + (r.at ? ' · ' + esc(r.at) : '') + '</div>' +
+        '<div class="row" style="margin-top:8px">' +
+        '<button class="link" data-i="' + i + '" data-a="1">اعتماد</button>' +
+        '<button class="link" data-i="' + i + '" data-a="0">رفض</button></div></div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('button[data-i]'), function(b){
+      b.onclick = function(){
+        var r = pending[Number(b.getAttribute('data-i'))];
+        var act = b.getAttribute('data-a') === '1' ? 'approveEntry' : 'rejectEntry';
+        call(act, { tab: r.tab, id: r.id }).then(function(){ toast('تم'); renderPending(); }).catch(handle);
+      };
+    });
+  }).catch(handle);
+}
+
+function renderDeleted(){
+  $('app').innerHTML = '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">المحذوفون</div><span style="width:52px"></span></div>' +
+    '<div class="card"><div id="dlist"><span class="spin"></span></div></div>';
+  $('back').onclick = renderSettings;
+  call('deletedList', {}).then(function(d){
+    var box = $('dlist'); if (!box) return;
+    var rows = ((d && d.entries) || []).filter(function(e){ return !e.restored_at && e.tab === 'new code'; });
+    if (!rows.length) { box.innerHTML = '<p class="muted">مفيش مرضى محذوفين.</p>'; return; }
+    box.innerHTML = rows.map(function(e, i){
+      return '<div class="rec"><div><b>' + esc(e.patient_id) + '</b> · اتحذف ' + esc(e.deleted_at) + ' بواسطة ' + esc(e.by) + '</div>' +
+        '<div class="row" style="margin-top:8px"><button class="link" data-i="' + i + '">استرجاع</button></div></div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('button[data-i]'), function(b){
+      b.onclick = function(){
+        var e = rows[Number(b.getAttribute('data-i'))];
+        call('restorePatient', { patient_id: e.patient_id }).then(function(r){
+          toast('رجع · ' + esc(r.restored) + ' صف'); renderDeleted(); syncAll().catch(function(){});
+        }).catch(handle);
+      };
+    });
+  }).catch(handle);
+}
 
 function renderGuide(){
   var h = '<div class="hdr"><button class="link" id="back">‹ رجوع</button><div class="ttl">دليل الاستخدام</div><span style="width:52px"></span></div>';
