@@ -22,11 +22,14 @@ function createWindow() {
 
   // links that leave the app open in the real browser, never inside the window
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http')) shell.openExternal(url);
+    if (/^https:\/\//i.test(url)) shell.openExternal(url);   // https only, never file:// or custom schemes
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith('file://')) { e.preventDefault(); shell.openExternal(url); }
+    if (!url.startsWith('file://')) {
+      e.preventDefault();
+      if (/^https:\/\//i.test(url)) shell.openExternal(url);
+    }
   });
 }
 
