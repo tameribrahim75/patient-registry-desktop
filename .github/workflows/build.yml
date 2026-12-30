@@ -16,7 +16,7 @@ jobs:
       - run: npx electron-builder --win --x64 --publish never
       - name: portable zip
         shell: pwsh
-        run: Compress-Archive -Path out/win-unpacked/* -DestinationPath out/PatientRegistry-1.2.2-win-portable.zip
+        run: Compress-Archive -Path out/win-unpacked/* -DestinationPath out/PatientRegistry-1.2.3-win-portable.zip
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
@@ -44,10 +44,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: windows-installer
           path: artifacts
-          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.2
-          name: سجل المرضى 1.2.2
+          tag_name: v1.2.3
+          name: سجل المرضى 1.2.3
           files: artifacts/*
